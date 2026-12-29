@@ -55,6 +55,47 @@ import XCTest
         XCTAssertFalse(change.fields.isEnabled, "New rules start switched off")
     }
 
+    func testSeparateRuleForEachSuggestedPort() async throws {
+        let model = Monitor()
+        let assistant = Assistant()
+        let answer = try reply([
+            action("add", "rule", [
+                "description": "Block management", "interface": "IoT", "action": "block", "protocol": "TCP",
+                "destination_net": "(self)", "destination_port": "22, 80,443", "source_port": "8000-8100",
+            ])
+        ])
+        assistant.answer = { _, _ in answer }
+        assistant.send("Block management", provider: .claude, model: model, page: "Firewall Rules")
+        try await finish(assistant)
+        let proposals = try XCTUnwrap(assistant.messages.last).proposals
+        let drafts = try proposals.map { try request($0) }
+        XCTAssertEqual(drafts.map { $0.seed["destination_port"] }, ["22", "80", "443"])
+        XCTAssertEqual(Set(drafts.map(\.id)).count, 3)
+        XCTAssertEqual(Set(proposals.map(\.title)).count, 3)
+        for draft in drafts {
+            let change = try await model.prepare(draft)
+            XCTAssertEqual(change.errors(), [])
+            XCTAssertEqual(change.fields["source_port"], "8000-8100")
+            XCTAssertEqual(change.fields["destination_net"], "(self)")
+            XCTAssertFalse(change.fields.isEnabled)
+        }
+    }
+
+    func testPortListsRequireUnambiguousNewRules() throws {
+        func split(_ ports: String, destination: String = "WebPorts", intent: Intent = .add) throws -> [Proposal] {
+            let draft = EditRequest(intent: intent, seed: ["source_port": ports, "destination_port": destination])
+            return try Proposal(step: .change(draft), reason: "").separatePorts(limit: 2)
+        }
+        let drafts = try split("53,8000-8100").map { try request($0) }
+        XCTAssertEqual(drafts.map { $0.seed["source_port"] }, ["53", "8000-8100"])
+        XCTAssertEqual(drafts.first?.seed["destination_port"], "WebPorts")
+        XCTAssertThrowsError(try split("22,80", intent: .edit))
+        XCTAssertThrowsError(try split("22,80", destination: "53,443"))
+        for ports in ["22,80,443", "22,", "22,0", "22,65536", "22,90-80"] {
+            XCTAssertThrowsError(try split(ports))
+        }
+    }
+
     func testValuesThatDoNotFitStopTheWholeChange() async throws {
         let model = Monitor()
         for (name, value) in [

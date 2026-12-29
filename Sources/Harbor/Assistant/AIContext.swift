@@ -223,8 +223,10 @@ import Foundation
         can't prepare for you, such as setting up a VPN or installing an update.
         - id: the "id" of the existing record, or an empty string for add. Records without an id can't be changed.
         - fields: only for add and edit. Use the exact names listed under "editors", and for a field with choices \
-        the part before the parentheses. For edit, list only what changes. Several values go in one string, \
-        separated by commas.
+        the part before the parentheses. For edit, list only what changes. Use commas only for fields that accept multiple values.
+        - Each rule's source_port and destination_port accepts one port (1–65535), one range (8000-8100) or one \
+        existing port alias. Never put a list in either field. For separate ports use an exact matching alias or \
+        propose a separate new rule per port with distinct descriptions. Never widen a list into a range.
         - reason: one short sentence that says what the change does and what to watch out for.
         - A new rule or port forward starts switched off, and the person switches it on after checking it. Leave \
         "enabled" and "disabled" out unless they clearly ask for it to work right away.

@@ -79,6 +79,30 @@ struct Proposal: Identifiable, Codable {
     /// Applied and kept. Remembered here because the app forgets its own list of changes when it closes.
     var finished = false
 
+    /// Older chats and providers can supply a list even though each rule accepts only one port or range.
+    func separatePorts(limit: Int) throws -> [Proposal] {
+        guard !finished, case .change(let request) = step, request.resource == .rule else { return [self] }
+        let lists = ["source_port", "destination_port"].filter { request.seed[$0]?.contains(",") == true }
+        guard let key = lists.first else { return [self] }
+        // Splitting an edit would overwrite the same rule. Two lists could mean pairs or all combinations.
+        let ports = request.seed.firstValue(key).components(separatedBy: ",").map(\.clean)
+        guard request.intent == .add, lists.count == 1, ports.count <= limit,
+            ports.allSatisfy({ Change.validPort($0, options: []) })
+        else {
+            throw Problem("A rule with multiple ports was left out. Use one port, a range or a port alias per field.")
+        }
+        let label = key == "source_port" ? "source port" : "destination port"
+        return ports.map { port in
+            var seed = request.seed
+            seed[key] = port
+            let detail = "\(label) \(port)"
+            let name = seed.firstValue("description")
+            seed["description"] = name.isEmpty ? detail.sentence : name + " · " + detail
+            let draft = EditRequest(seed: seed, exact: request.exact, proposed: request.proposed)
+            return Proposal(step: .change(draft), reason: reason)
+        }
+    }
+
     /// Turns a suggestion into a step, or says why it can't be one.
     /// Records are looked up by the short names mSense gave out, so an invented one leads nowhere.
     @MainActor static func make(_ action: AIReply.Action, refs: AIRefs, model: Monitor) throws -> Proposal {

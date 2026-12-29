@@ -12,6 +12,13 @@ struct AIMessage: Identifiable, Codable {
     var from = ""
     /// Shown as a chart when the answer is about daily traffic.
     var usage: [DayUsage] = []
+
+    static let proposalLimit = 12
+    mutating func append(_ proposal: Proposal, remaining: Int) throws {
+        // Leave room for later suggestions, including completed changes in saved chats.
+        let limit = Self.proposalLimit - proposals.count - remaining
+        proposals.append(contentsOf: try proposal.separatePorts(limit: limit))
+    }
 }
 
 @MainActor @Observable final class Assistant {
@@ -48,7 +55,15 @@ struct AIMessage: Identifiable, Codable {
         guard id != current, let item = history.first(where: { $0.id == id }) else { return }
         reset()
         current = id
-        messages = item.messages
+        messages = item.messages.map { saved in
+            var message = saved
+            message.proposals = []
+            for (index, proposal) in saved.proposals.enumerated() {
+                do { try message.append(proposal, remaining: saved.proposals.count - index - 1) }
+                catch { message.left.append(error.localizedDescription) }
+            }
+            return message
+        }
         // The app was closed, or another conversation opened, before the answer came.
         if messages.last?.role == .person {
             messages.append(AIMessage(role: .problem, text: "This question wasn’t answered yet."))
@@ -183,13 +198,14 @@ struct AIMessage: Identifiable, Codable {
             var message = AIMessage(role: .assistant, text: reply.message.clean, from: provider.title)
             message.usage = Self.internet(usage, model)
             var satisfied: [String] = []
-            for action in reply.actions.prefix(12) {
+            let actions = reply.actions.prefix(AIMessage.proposalLimit)
+            for (index, action) in actions.enumerated() {
                 do {
                     var proposal = try Proposal.make(action, refs: refs, model: model)
                     if case .change(let request) = proposal.step, request.resource == .blocklist,
                         let form = forms[.blocklist], let lists = request.seed["type"], let known = try? form.fit(lists, for: "type")
                     { proposal.names["type"] = form.label("type", known) }
-                    message.proposals.append(proposal)
+                    try message.append(proposal, remaining: actions.count - index - 1)
                 } catch let match as Proposal.AlreadySatisfied {
                     if !satisfied.contains(match.message) { satisfied.append(match.message) }
                 } catch {
