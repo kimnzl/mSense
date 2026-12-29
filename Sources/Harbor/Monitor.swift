@@ -735,7 +735,11 @@ struct Sample: Identifiable {
         if firmware.isEmpty { await readUpdate() }
         if vpn == nil { await readVPN() }
         await readLimits()
-        let missing = sections.filter { id in lastRead[id].map { Date().timeIntervalSince($0) > 60 } ?? true }
+        // Refresh editable policy records for each question, even after a recent read.
+        let policy = Set(Resource.allCases.map(\.section))
+        let missing = sections.filter { id in
+            policy.contains(id) || (lastRead[id].map { Date().timeIntervalSince($0) > 60 } ?? true)
+        }
         if !missing.isEmpty { _ = await pull(missing) }
     }
     /// Traffic of the last seven days, if the firewall records it.

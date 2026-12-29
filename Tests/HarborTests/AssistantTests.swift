@@ -117,6 +117,53 @@ import XCTest
         }
     }
 
+    func testReplyCannotCrossConnections() async throws {
+        let model = Monitor()
+        let assistant = Assistant()
+        let response = try reply([action("disable", "rule", id: "rule-1")])
+        assistant.answer = { _, _ in
+            await MainActor.run { model.permissions = Permissions() }
+            return response
+        }
+        assistant.send("Disable the first rule", provider: .claude, model: model, page: "Firewall Rules")
+        try await finish(assistant)
+        XCTAssertEqual(assistant.messages.count, 1)
+        XCTAssertTrue(model.history.isEmpty)
+    }
+
+    func testForwardStateAndSatisfiedSuggestions() async throws {
+        let model = Monitor()
+        model.rows[.nat] = [
+            ["uuid": Demo.uuid(101), "descr": "SSH", "disabled": "1"],
+            ["uuid": Demo.uuid(102), "descr": "Web", "disabled": "0"],
+        ]
+        let data = try AIContext.data(model, refs: AIRefs(), forms: [:], extra: [])
+        let context = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(data.utf8)) as? Object)
+        let forwards = try XCTUnwrap(context[SectionID.nat.rawValue] as? [Row])
+        XCTAssertEqual(forwards.compactMap { $0["currentState"] }, ["Disabled", "Enabled"])
+
+        let assistant = Assistant()
+        let response = try reply([
+            action("disable", "forward", id: "forward-1"),
+            action("enable", "forward", id: "forward-2"),
+            action("edit", "forward", id: "forward-1", ["disabled": "true"]),
+            action("disable", "forward", id: "forward-2"),
+        ], message: "Disable SSH and Web.")
+        assistant.answer = { _, _ in response }
+        assistant.send("Review port forwards", provider: .claude, model: model, page: "Port Forwards")
+        try await finish(assistant)
+        let answer = try XCTUnwrap(assistant.messages.last)
+        XCTAssertTrue(answer.text.contains("already disabled"))
+        XCTAssertFalse(answer.text.contains("Disable SSH"))
+        XCTAssertTrue(answer.left.isEmpty)
+        XCTAssertEqual(answer.proposals.count, 1)
+        let proposal = try XCTUnwrap(answer.proposals.first)
+        XCTAssertEqual(try request(proposal).row["descr"], "Web")
+        XCTAssertFalse(proposal.alreadySatisfied(model))
+        model.rows[.nat]?[1]["disabled"] = "1"
+        XCTAssertTrue(proposal.alreadySatisfied(model))
+    }
+
     func testOnlyKnownRecordsCanBeChanged() throws {
         let model = Monitor()
         let refs = AIRefs()
@@ -237,6 +284,7 @@ import XCTest
         model.rows[.blocklists] = nil
         model.unread[.blocklists] = "Access denied. Check the API user’s privileges."
         XCTAssertTrue(try blocklists().contains("no privilege"))
+        XCTAssertTrue(try blocklists().contains("Services: Unbound"))
         model.unread[.blocklists] = "This endpoint is unavailable on this firewall."
         XCTAssertTrue(try blocklists().contains("this OPNsense version"))
         model.unread[.blocklists] = "Could not reach 203.0.113.9"

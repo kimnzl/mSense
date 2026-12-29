@@ -44,7 +44,7 @@ import Foundation
         (
             .nat, "forward",
             shared + [
-                "source.network", "source.port", "destination.network", "destination.port", "target", "local-port",
+                "source.network", "source.port", "destination.network", "destination.port", "target", "local-port", "pass",
             ]
         ),
         (
@@ -71,9 +71,14 @@ import Foundation
     static func section(_ extra: String) -> SectionID? { extras[extra]?.0 }
 
     /// Only these fixed reasons are passed on, as an error text could hold an address.
-    static func missing(_ problem: String?) -> String {
+    static func missing(_ problem: String?, for section: SectionID? = nil) -> String {
         let problem = problem ?? ""
-        if problem.hasPrefix("Access denied") { return "could not be read: the API user has no privilege for it" }
+        if problem.hasPrefix("Access denied") {
+            if let privilege = section.flatMap({ API.privilege(for: $0.path) }) {
+                return "could not be read: the API user has no privilege for it (\(privilege))"
+            }
+            return "could not be read: the API user has no privilege for it"
+        }
         if problem.contains("unavailable on this firewall") {
             return "could not be read: this OPNsense version doesn't offer it to apps"
         }
@@ -95,8 +100,8 @@ import Foundation
         var root: Object = ["opnsense": model.firmware]
         for (section, prefix, keys) in columns {
             let source = section == .rules ? model.customRules : model.rows[section] ?? []
-            guard model.rows[section] != nil else {
-                root[section.rawValue] = missing(model.unread[section])
+            guard !model.pageBlocked(section), model.rows[section] != nil else {
+                root[section.rawValue] = missing(model.unread[section], for: section)
                 continue
             }
             root[section.rawValue] = source.prefix(400).map { row in
@@ -109,6 +114,9 @@ import Foundation
                 }
                 if !prefix.isEmpty {
                     let resource = Resource.allCases.first { $0.section == section }
+                    if resource != nil {
+                        item["currentState"] = row.isEnabled ? "Enabled" : "Disabled"
+                    }
                     if resource?.editable(row) ?? true, let name = refs.name(row, in: section, prefix) {
                         item["id"] = name
                     } else {
@@ -120,7 +128,7 @@ import Foundation
             }
         }
         for name in extra.sorted() {
-            guard let (section, keys) = extras[name] else { continue }
+            guard let (section, keys) = extras[name], !model.pageBlocked(section) else { continue }
             root[section.rawValue] = (model.rows[section] ?? []).prefix(150).map { pick($0, keys) }
         }
         if extra.contains("traffic") {
@@ -140,7 +148,7 @@ import Foundation
                 root["Traffic per day"] = "not available"
             }
         }
-        root["VPN"] = (model.vpn?.tunnels ?? []).map { ["name": $0.name, "enabled": $0.enabled ? "1" : "0"] }
+        root["VPN"] = (model.vpn?.tunnels ?? []).map { ["name": $0.name, "currentState": $0.enabled ? "Enabled" : "Disabled"] }
         root["Speed Limits"] =
             model.shaper.map { state in
                 state.limits.map { limit in
@@ -153,7 +161,8 @@ import Foundation
         if let count = model.shaper?.foreign.count, count > 0 { root["Shaper rules made in the console"] = count }
         var editors: Object = [:]
         for (name, resource) in Proposal.resources {
-            guard let form = forms[resource] else { continue }
+            guard !model.pageBlocked(resource.section), model.permissions.editors[resource]?.result.blocked != true,
+                let form = forms[resource] else { continue }
             var item: Object = [
                 "defaults": form.values.filter { JSONFields.visible($0.key) && !FormSchema.excluded.contains($0.key) }
             ]
@@ -196,6 +205,10 @@ import Foundation
         confirmation in Firewall Rules. You may explain what these rules do.
         - A forward with pass=rule owns a linked firewall rule. Explain the effect on both and propose only \
         the forward change. Never infer a link from matching names or ports. pass=pass allows traffic inline.
+        - Use currentState (Enabled or Disabled) for the current configuration. It is read-only. \
+        Never recommend a change already satisfied, in either the message or actions. If asked for one, \
+        explain that it is already in that state. A disabled port forward does not expose its port. \
+        Disabling keeps the record. Never describe it as removing or deleting the record.
         - kind start, stop or restart with target service.
         - kind open with target page takes the person somewhere. id is a page name: Overview, Interfaces, Gateways, \
         Devices, Firewall Rules, Aliases, Port Forwards, Outbound NAT, Live Log, Speed Limits, DHCP Leases, DNS Overrides, DNS Blocklists, \

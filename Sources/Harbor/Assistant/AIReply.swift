@@ -50,6 +50,10 @@ struct AIReply: Decodable, Sendable {
 
 /// One step an AI suggests. It only opens the editor the user would open, filled in and ready for review.
 struct Proposal: Identifiable, Codable {
+    struct AlreadySatisfied: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
     enum CodingKeys: CodingKey { case step, reason, opened, names, finished }
     enum Kind: String, CaseIterable {
         case add, edit, enable, disable, delete, start, stop, restart, open
@@ -118,9 +122,6 @@ struct Proposal: Identifiable, Codable {
             guard resource.editable(row) else {
                 throw Problem("“\(resource.title(row))” can only be changed in the OPNsense console.")
             }
-            if intent == .enable || intent == .disable, row.isEnabled == (intent == .enable) {
-                throw Problem("“\(resource.title(row))” is already \(intent == .enable ? "on" : "off").")
-            }
             request.row = row
         }
         if !intent.direct {
@@ -130,6 +131,11 @@ struct Proposal: Identifiable, Codable {
                 seed["enabled"] = "1"
             }
             request.seed = seed
+        }
+        if request.satisfied(by: request.row) {
+            let state = request.row.isEnabled ? "enabled" : "disabled"
+            let detail = intent == .edit ? "already has the proposed settings" : "is already " + state
+            throw AlreadySatisfied(message: "“\(resource.title(request.row))” \(detail).")
         }
         request.proposed = reason.isEmpty ? "Check every value before you apply it." : reason
         return Proposal(step: .change(request), reason: reason)
@@ -168,28 +174,57 @@ struct Proposal: Identifiable, Codable {
     }
 }
 
+extension EditRequest {
+    func satisfied(by current: Row) -> Bool {
+        if let enabled = intent.requestedEnabled { return current.isEnabled == enabled }
+        guard intent == .edit, !seed.isEmpty else { return false }
+        return seed.allSatisfy { key, value in
+            guard let saved = current[key] else { return false }
+            if FormSchema.booleans.contains(key), let proposed = FormSchema.boolean(value) {
+                return FormSchema.boolean(saved) == proposed
+            }
+            return saved == value
+        }
+    }
+}
+
 extension Change {
     /// Fills in an AI's values. Unlike a template, one value that doesn't fit stops the whole change:
     /// a rule that silently falls back to something else could open the network.
     func filled(with seed: Row) throws -> Change {
         var result = self
-        for (key, value) in seed {
-            guard schema.values[key] != nil, JSONFields.visible(key), !FormSchema.excluded.contains(key) else {
-                throw Problem("The proposal uses a setting this firewall doesn’t have (\(key)). Ask again or make the change yourself.")
-            }
-            result.fields[key] = try schema.fit(value, for: key)
-        }
+        result.fields.merge(try schema.validatedSuggestion(seed)) { _, proposed in proposed }
         return result
     }
 }
 extension FormSchema {
+    func validatedSuggestion(_ seed: Row) throws -> Row {
+        var fields = Row()
+        for (key, value) in seed {
+            guard values[key] != nil, JSONFields.visible(key), !FormSchema.excluded.contains(key) else {
+                throw Problem(
+                    "The proposal uses a setting this firewall doesn’t have (\(key)). Ask again or make the change yourself."
+                )
+            }
+            fields[key] = try fit(value, for: key)
+        }
+        return fields
+    }
+
+    static func boolean(_ value: String) -> String? {
+        switch value.lowercased() {
+        case "1", "true", "yes", "on": "1"
+        case "0", "false", "no", "off", "": "0"
+        default: nil
+        }
+    }
+
     func fit(_ value: String, for key: String) throws -> String {
         if Self.booleans.contains(key) {
-            switch value.lowercased() {
-            case "1", "true", "yes", "on": return "1"
-            case "0", "false", "no", "off", "": return "0"
-            default: throw Problem("“\(value)” doesn’t fit \(Self.title(key).midSentence).")
+            guard let flag = Self.boolean(value) else {
+                throw Problem("“\(value)” doesn’t fit \(Self.title(key).midSentence).")
             }
+            return flag
         }
         if value.isEmpty { return "" }
         if let one = self.key(key, matching: value) { return one }

@@ -5,7 +5,7 @@ struct AIMessage: Identifiable, Codable {
     var id = UUID()
     var date = Date()
     let role: Role
-    let text: String
+    var text: String
     var proposals: [Proposal] = []
     /// Suggestions mSense refused, and why.
     var left: [String] = []
@@ -24,7 +24,7 @@ struct AIMessage: Identifiable, Codable {
     var busy: Bool { task != nil }
     private var task: Task<Void, Never>?
     @ObservationIgnored private var refs = AIRefs()
-    @ObservationIgnored private var forms: (address: String, date: Date, list: [Resource: FormSchema])?
+    @ObservationIgnored private var forms: (connection: UUID, date: Date, list: [Resource: FormSchema])?
     /// For tests, which answer without an AI.
     @ObservationIgnored var answer: (AIProvider, AIPrompt) async throws -> String = AIRunner.ask
 
@@ -122,14 +122,20 @@ struct AIMessage: Identifiable, Codable {
         messages.append(AIMessage(role: .person, text: question))
         draft = ""
         save(new: Date())
+        let connection = model.permissions.id
         task = Task {
             do {
-                let reply = try await think(provider, model: model, page: page)
+                let reply = try await think(provider, model: model, page: page, connection: connection)
                 try Task.checkCancellation()
                 messages.append(reply)
             } catch {
                 // A question the person stopped gets no reply, also when the tool reports the stop as a problem.
-                if Task.isCancelled || error is CancellationError { return }
+                if Task.isCancelled { return }
+                guard model.permissions.id == connection, !(error is CancellationError) else {
+                    task = nil
+                    stage = ""
+                    return
+                }
                 model.logFailure(provider.title + " request", stage: stage, reason: error.localizedDescription, ai: true)
                 messages.append(AIMessage(role: .problem, text: error.localizedDescription))
             }
@@ -140,11 +146,16 @@ struct AIMessage: Identifiable, Codable {
         }
     }
 
-    private func think(_ provider: AIProvider, model: Monitor, page: String) async throws -> AIMessage {
+    private func think(_ provider: AIProvider, model: Monitor, page: String, connection: UUID) async throws -> AIMessage {
+        func checkConnection() throws {
+            try Task.checkCancellation()
+            guard model.permissions.id == connection else { throw CancellationError() }
+        }
         stage = "Reading your firewall…"
         await model.gather(AIContext.sections)
+        try checkConnection()
         let forms = await readForms(model)
-        try Task.checkCancellation()
+        try checkConnection()
         var extra: Set<String> = []
         var usage: Usage?
         while true {
@@ -154,10 +165,10 @@ struct AIMessage: Identifiable, Codable {
                 instructions: AIContext.instructions, content: Self.content(data, messages: messages, page: page))
             stage = "Waiting for " + provider.title + "…"
             let raw = try await answer(provider, prompt)
-            try Task.checkCancellation()
+            try checkConnection()
             stage = "Read AI response"
             let reply = try AIReply.parse(raw)
-            try Task.checkCancellation()
+            try checkConnection()
             let wanted = Set(reply.read).intersection(AIReply.extras).subtracting(extra)
             if !wanted.isEmpty && extra.isEmpty {
                 extra = wanted
@@ -166,11 +177,12 @@ struct AIMessage: Identifiable, Codable {
                     ? "Reading the live log…" : wanted.contains("traffic") ? "Reading traffic history…" : "Reading DHCP leases…"
                 if wanted.contains("traffic") { usage = try? await model.usage() }
                 await model.gather(wanted.compactMap(AIContext.section))
-                try Task.checkCancellation()
+                try checkConnection()
                 continue
             }
             var message = AIMessage(role: .assistant, text: reply.message.clean, from: provider.title)
             message.usage = Self.internet(usage, model)
+            var satisfied: [String] = []
             for action in reply.actions.prefix(12) {
                 do {
                     var proposal = try Proposal.make(action, refs: refs, model: model)
@@ -178,6 +190,8 @@ struct AIMessage: Identifiable, Codable {
                         let form = forms[.blocklist], let lists = request.seed["type"], let known = try? form.fit(lists, for: "type")
                     { proposal.names["type"] = form.label("type", known) }
                     message.proposals.append(proposal)
+                } catch let match as Proposal.AlreadySatisfied {
+                    if !satisfied.contains(match.message) { satisfied.append(match.message) }
                 } catch {
                     let kind = Proposal.Kind(rawValue: action.kind)?.rawValue.capitalized ?? "Unknown action"
                     let target = Proposal.targets.contains(action.target) ? action.target : "unknown target"
@@ -187,6 +201,8 @@ struct AIMessage: Identifiable, Codable {
                     message.left.append(error.localizedDescription)
                 }
             }
+            // The prose can repeat a rejected action or count it as a required step.
+            if !satisfied.isEmpty { message.text = satisfied.joined(separator: " ") }
             return message
         }
     }
@@ -203,17 +219,24 @@ struct AIMessage: Identifiable, Codable {
 
     /// The fields and choices each editor offers. They rarely change, so they are kept for a while.
     private func readForms(_ model: Monitor) async -> [Resource: FormSchema] {
-        if model.live, let forms, forms.address == model.address, Date().timeIntervalSince(forms.date) < 600 {
-            return forms.list
+        if model.live, let forms, forms.connection == model.permissions.id, Date().timeIntervalSince(forms.date) < 600 {
+            return forms.list.filter { kind, _ in
+                !model.pageBlocked(kind.section) && model.permissions.editors[kind]?.result.blocked != true
+            }
         }
+        let connection = model.permissions.id
         var list: [Resource: FormSchema] = [:]
         await withTaskGroup(of: (Resource, FormSchema?).self) { group in
-            for kind in Resource.allCases {
-                group.addTask { (kind, try? await model.prepare(EditRequest(resource: kind)).schema) }
+            for kind in Resource.allCases where !model.pageBlocked(kind.section)
+                && model.permissions.editors[kind]?.result.blocked != true {
+                group.addTask { (kind, try? await model.suggestionSchema(kind)) }
             }
             for await (kind, form) in group { list[kind] = form }
         }
-        if Resource.allCases.allSatisfy({ list[$0] != nil || $0 == .blocklist }) { forms = (model.address, Date(), list) }
+        guard model.permissions.id == connection else { return [:] }
+        if Resource.allCases.allSatisfy({ list[$0] != nil || $0 == .blocklist }) {
+            forms = (model.permissions.id, Date(), list)
+        }
         return list
     }
 
@@ -304,6 +327,13 @@ extension Proposal {
             return (FormSchema.title(key, in: request.resource), text.isEmpty ? "None" : text)
         }
     }
+    @MainActor func alreadySatisfied(_ model: Monitor) -> Bool {
+        guard case .change(let request) = step, !done(model), let id = request.row["uuid"],
+            let current = model.rows[request.resource.section]?.first(where: { $0["uuid"] == id })
+        else { return false }
+        return request.satisfied(by: current)
+    }
+
     @MainActor func done(_ model: Monitor) -> Bool {
         if finished { return true }
         switch step {
