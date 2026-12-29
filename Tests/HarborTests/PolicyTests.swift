@@ -132,7 +132,9 @@ final class PolicyTests: XCTestCase {
 
             let copy = try await client.prepare(EditRequest(intent: .duplicate, row: row))
             XCTAssertNil(copy.protectedLANRule)
+            XCTAssertTrue(copy.startsDisabled)
             let disable = try await client.prepare(EditRequest(intent: .disable, row: row))
+            XCTAssertFalse(disable.startsDisabled)
             _ = try await client.commit(disable, timed: false, lockoutConfirmed: true)
             var disabled = row
             disabled["enabled"] = "0"
@@ -147,6 +149,11 @@ final class PolicyTests: XCTestCase {
         let client = appliance.client()
         var change = try await client.prepare(EditRequest())
         XCTAssertFalse(change.fields.isEnabled)
+        XCTAssertEqual(change.reviewState, "Starts disabled")
+        change.fields["enabled"] = "1"
+        XCTAssertFalse(change.startsDisabled)
+        XCTAssertEqual(change.reviewState, "Will be enabled")
+        change.fields["enabled"] = "0"
         XCTAssertEqual(change.fields["action"], "block")
         XCTAssertEqual(change.fields["interface"], "lan")
         XCTAssertFalse(change.errors().isEmpty)
@@ -528,6 +535,8 @@ extension PolicyTests {
                                       row: row, proposed: "Suggested")
             let change = try await client.prepare(request)
             XCTAssertEqual(change.title, "WAN 8222 → (self) port 22")
+            XCTAssertEqual(change.reviewState, disabled == "1"
+                ? "Currently disabled → Will be enabled" : "Currently enabled → Will be disabled")
             _ = try await client.commit(change, timed: false)
             do {
                 _ = try await client.prepare(request)

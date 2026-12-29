@@ -415,6 +415,9 @@ struct Editor: View {
         model.report(
             outcome + " · " + change.title, detail + (summary.isEmpty ? "" : "\n" + summary),
             ai: request.proposed != nil, stage: model.live ? outcome : "Simulation · " + outcome)
+        if change.startsDisabled && !restored {
+            model.notice = "Rule saved disabled. Use the switch in Firewall Rules to enable it."
+        }
         ui.sheet = nil
         ui.go(change.linkedWarning != nil && ui.section == .rules ? .rules : change.resource.section)
         if model.live {

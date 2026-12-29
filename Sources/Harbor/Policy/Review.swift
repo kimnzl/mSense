@@ -1,5 +1,20 @@
 import SwiftUI
 
+extension Change {
+    var startsDisabled: Bool {
+        resource == .rule && intent.creating && !fields.isEnabled
+    }
+
+    var reviewState: String {
+        if startsDisabled { return "Starts disabled" }
+        let next = fields.isEnabled ? "enabled" : "disabled"
+        if intent.creating { return "Will be " + next }
+        let current = original.isEnabled ? "enabled" : "disabled"
+        if current == next { return "Stays " + current }
+        return "Currently " + current + " → Will be " + next
+    }
+}
+
 struct Review: View {
     @Environment(Monitor.self) var model
     let change: Change
@@ -28,8 +43,10 @@ struct Review: View {
                     Spacer()
                     if change.intent != .remove {
                         Badge(
-                            title: change.fields.isEnabled ? "Enabled" : "Disabled",
-                            tone: change.fields.isEnabled ? .lime : .dim)
+                            title: change.reviewState,
+                            tone: change.startsDisabled ? .amber : (change.fields.isEnabled ? .lime : .dim),
+                            icon: change.startsDisabled ? "pause.circle.fill" : nil)
+                            .fixedSize()
                     }
                 }
                 if change.resource == .rule { RuleSentence(change: change) }
