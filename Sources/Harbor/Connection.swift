@@ -4,7 +4,32 @@ import Security
 
 struct Problem: LocalizedError {
     let errorDescription: String?
+    var readOnly = false
     init(_ message: String) { errorDescription = message }
+}
+
+struct AccessDenied: LocalizedError, Equatable, Sendable {
+    let privileges: [String]
+    let write: Bool
+    let endpoint: String
+    init(privileges: [String], write: Bool, endpoint: String = "") {
+        self.privileges = privileges
+        self.write = write
+        self.endpoint = endpoint
+    }
+    var errorDescription: String? {
+        guard !privileges.isEmpty else {
+            return endpoint.isEmpty
+                ? "Access denied. Check the API user’s privileges."
+                : "Access denied for /api/\(endpoint). Check the API user’s privileges."
+        }
+        let list = privileges.map { "“\($0)”" }.joined(separator: " or ")
+        let suffix = endpoint.isEmpty ? "" : " (/api/\(endpoint))"
+        if write {
+            return "Access denied\(suffix). Check that the API user has \(list) and not “System: Deny config write”."
+        }
+        return "Access denied. Missing privilege: \(list)\(suffix). Add it under System → Access → Users."
+    }
 }
 
 struct OPNsenseVersion: Comparable, Equatable, Sendable {
@@ -78,6 +103,54 @@ enum APIVersion: String, Codable, CaseIterable, Equatable, Sendable, Identifiabl
         case .v26_7: OPNsenseVersion(major: 26, minor: 7)
         case .v25_7: OPNsenseVersion(major: 26, minor: 1)
         case .legacy: OPNsenseVersion(major: 25, minor: 1)
+        }
+    }
+}
+
+enum APIRouteStyle: Equatable, Sendable {
+    case snakeCase
+    case camelCase
+}
+
+/// Remembers each firewall's detected OPNsense version and working route casing across short-lived API instances.
+final class APICompatibilityCache: @unchecked Sendable {
+    static let shared = APICompatibilityCache()
+    private let lock = NSLock()
+    private var versions: [String: OPNsenseVersion] = [:]
+    private var defaultStyles: [String: APIRouteStyle] = [:]
+    private var controllerStyles: [String: APIRouteStyle] = [:]
+
+    private static func controllerKey(_ origin: String, _ path: String) -> String {
+        let controller = API.snakeCase(path).split(separator: "/").prefix(2).joined(separator: "/")
+        return origin + "|" + controller
+    }
+    func version(for origin: String) -> OPNsenseVersion? { lock.withLock { versions[origin] } }
+    func setVersion(_ version: OPNsenseVersion, for origin: String) {
+        lock.withLock {
+            versions[origin] = version
+            if defaultStyles[origin] == nil {
+                defaultStyles[origin] = version.usesSnakeCase ? .snakeCase : .camelCase
+            }
+        }
+    }
+    func style(for origin: String, path: String) -> APIRouteStyle? {
+        let key = Self.controllerKey(origin, path)
+        return lock.withLock { controllerStyles[key] ?? defaultStyles[origin] }
+    }
+    func record(_ style: APIRouteStyle, for origin: String, path: String) {
+        let key = Self.controllerKey(origin, path)
+        lock.withLock {
+            controllerStyles[key] = style
+            if defaultStyles[origin] == nil { defaultStyles[origin] = style }
+        }
+    }
+    func reset(for origin: String) {
+        lock.withLock {
+            versions[origin] = nil
+            defaultStyles[origin] = nil
+            for key in controllerStyles.keys where key.hasPrefix(origin + "|") {
+                controllerStyles[key] = nil
+            }
         }
     }
 }
@@ -294,7 +367,11 @@ struct API: Sendable {
     /// Ends what is being asked and refuses anything new.
     func close() { line.close() }
     /// For the few steps that keep the firewall busy, such as downloading blocklists.
-    static let slow: Set<String> = ["unbound/service/dnsbl", "trafficshaper/service/reconfigure"]
+    static let extendedTimeouts: [String: TimeInterval] = [
+        "unbound/service/dnsbl": 180, "trafficshaper/service/reconfigure": 180,
+        "unbound/service/reconfigure": 60, "firewall/alias/reconfigure": 60,
+        "wireguard/service/reconfigure": 60, "core/firmware/info": 30,
+    ]
     init(_ p: Profile) {
         profile = p
         trust = Trust(p.pin)
@@ -321,18 +398,37 @@ struct API: Sendable {
     }
 
     func providers(_ section: SectionID) async throws -> [Row] {
-        let pairs =
+        let keaPaths: [String] =
+            if profile.apiVersion.usesUnifiedKeaLeases == false
+                || (profile.apiVersion == .automatic && effectiveVersion?.usesUnifiedKeaLeases == false)
+            {
+                ["kea/leases4/search", "kea/leases/search"]
+            } else {
+                ["kea/leases/search", "kea/leases4/search"]
+            }
+        let groups: [(String, [String])] =
             section == .leases
-            ? [("Dnsmasq", section.path), ("Kea", "kea/leases/search")]
-            : [("WireGuard", section.path), ("OpenVPN", "openvpn/service/searchSessions")]
-        @Sendable func read(_ name: String, _ path: String) async -> Result<[Row], Error> {
-            do {
-                let data = try await request(path, query: [.init(name: "rowCount", value: "-1")])
-                return .success(try Self.parse(data, section).map { $0.merging(["provider": name]) { _, new in new } })
-            } catch { return .failure(error) }
+            ? [("Dnsmasq", [section.path]), ("Kea", keaPaths)]
+            : [("WireGuard", [section.path]), ("OpenVPN", ["openvpn/service/searchSessions"])]
+        @Sendable func read(_ name: String, _ paths: [String]) async -> Result<[Row], Error> {
+            var lastError: Error?
+            var deniedError: AccessDenied?
+            for path in paths {
+                do {
+                    let data = try await request(path, query: [.init(name: "rowCount", value: "-1")])
+                    return .success(
+                        try Self.parse(data, section).map { $0.merging(["provider": name]) { _, new in new } })
+                } catch let denied as AccessDenied {
+                    deniedError = deniedError ?? denied
+                    lastError = denied
+                } catch {
+                    lastError = error
+                }
+            }
+            return .failure(deniedError ?? lastError ?? Problem("Could not read \(name)."))
         }
-        async let first = read(pairs[0].0, pairs[0].1)
-        async let second = read(pairs[1].0, pairs[1].1)
+        async let first = read(groups[0].0, groups[0].1)
+        async let second = read(groups[1].0, groups[1].1)
         var result: [Row] = []
         var errors: [Error] = []
         for answer in [await first, await second] {
@@ -341,7 +437,15 @@ struct API: Sendable {
             case .failure(let error): errors.append(error)
             }
         }
-        if errors.count == pairs.count { throw errors[0] }
+        if errors.count == groups.count {
+            let denied = errors.compactMap { $0 as? AccessDenied }
+            if !denied.isEmpty {
+                var seen = Set<String>()
+                let needed = denied.flatMap(\.privileges).filter { seen.insert($0).inserted }
+                throw AccessDenied(privileges: needed, write: false)
+            }
+            throw errors[0]
+        }
         return result
     }
 
@@ -375,7 +479,118 @@ struct API: Sendable {
         return version
     }
 
-    func request(_ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
+    var effectiveVersion: OPNsenseVersion? {
+        profile.apiVersion.hintVersion ?? APICompatibilityCache.shared.version(for: profile.address)
+    }
+
+    static func snakeCaseSegment(_ segment: String) -> String {
+        var result = ""
+        let chars = Array(segment)
+        for (i, ch) in chars.enumerated() {
+            if ch.isUppercase {
+                if i > 0 {
+                    let prev = chars[i - 1]
+                    let nextIsLower = i + 1 < chars.count && chars[i + 1].isLowercase
+                    if prev.isLowercase || prev.isNumber || (prev.isUppercase && nextIsLower) {
+                        result.append("_")
+                    }
+                }
+                result.append(ch.lowercased())
+            } else {
+                result.append(ch)
+            }
+        }
+        return result
+    }
+
+    /// Converts module/controller/action segments to snake_case while leaving parameter segments intact.
+    static func snakeCase(_ path: String) -> String {
+        var parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        for i in 0..<min(3, parts.count) { parts[i] = snakeCaseSegment(parts[i]) }
+        return parts.joined(separator: "/")
+    }
+
+    /// Converts the action segment (index 2) to camelCase while leaving module, controller and parameters intact.
+    static func camelCase(_ path: String) -> String {
+        var parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 3 else { return path }
+        let words = parts[2].split(separator: "_", omittingEmptySubsequences: true)
+        guard words.count > 1 else { return path }
+        parts[2] = String(words[0]) + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+        return parts.joined(separator: "/")
+    }
+
+    func candidatePaths(for path: String) -> [(style: APIRouteStyle, path: String)] {
+        let snake = Self.snakeCase(path)
+        let camel = Self.camelCase(path)
+        let preferred: APIRouteStyle
+        switch profile.apiVersion {
+        case .v26_7, .v25_7:
+            preferred = .snakeCase
+        case .legacy:
+            preferred = .camelCase
+        case .automatic:
+            if let cached = APICompatibilityCache.shared.style(for: profile.address, path: path) {
+                preferred = cached
+            } else if let version = APICompatibilityCache.shared.version(for: profile.address) {
+                preferred = version.usesSnakeCase ? .snakeCase : .camelCase
+            } else {
+                preferred = .snakeCase
+            }
+        }
+        let primary = preferred == .snakeCase ? snake : camel
+        let secondary = preferred == .snakeCase ? camel : snake
+        if !profile.apiVersion.allowsFallback || primary == secondary {
+            return [(preferred, primary)]
+        }
+        let alternate: APIRouteStyle = preferred == .snakeCase ? .camelCase : .snakeCase
+        return [(preferred, primary), (alternate, secondary)]
+    }
+
+    static func privilege(for path: String, version: OPNsenseVersion? = nil) -> String? {
+        let normalized = snakeCase(path)
+        let rulesPrivilege =
+            (version.map { $0 >= OPNsenseVersion(major: 26, minor: 7) } ?? false)
+            ? "Firewall: Rules" : "Firewall: Rules [new]"
+        let prefixes: [(String, String)] = [
+            ("diagnostics/interface/get_interface_statistics", "Diagnostics: Netstat"),
+            ("diagnostics/interface/get_arp", "Diagnostics: ARP Table"),
+            ("diagnostics/system/", "Lobby: Dashboard"),
+            ("interfaces/overview/", "Status: Interfaces"),
+            ("routes/gateway/", "System: Gateways"),
+            ("firewall/filter/", rulesPrivilege),
+            ("trafficshaper/", "Firewall: Shaper"),
+            ("firewall/alias/", "Firewall: Alias: Edit"),
+            ("firewall/d_nat/", "Firewall: NAT: Destination NAT"),
+            ("firewall/source_nat/", "Firewall: NAT: Source NAT"),
+            ("firewall/migration/", "All pages"),
+            ("diagnostics/firewall/log", "Diagnostics: Logs: Firewall: Live View"),
+            ("dnsmasq/leases/", "Services: Dnsmasq DNS/DHCP: Settings"),
+            ("kea/leases", "Services: DHCP: Kea(v4)"),
+            ("unbound/", "Services: Unbound"),
+            ("diagnostics/netflow/", "Diagnostics: Netflow configuration"),
+            ("diagnostics/networkinsight/", "Diagnostics: Network Insight"),
+            ("core/service/", "Status: Services"),
+            ("wireguard/", "VPN: WireGuard: Configuration"),
+            ("openvpn/", "VPN: OpenVPN"),
+            ("core/firmware/", "System: Firmware"),
+            ("core/backup/", "Diagnostics: Configuration History"),
+        ]
+        return prefixes.first { normalized.hasPrefix($0.0) }?.1
+    }
+
+    static func accessDenied(
+        for path: String, body: Data? = nil, version: OPNsenseVersion? = nil
+    ) -> AccessDenied {
+        let normalized = snakeCase(path)
+        let write =
+            body != nil && !["core/service/", "core/firmware/"].contains(where: normalized.hasPrefix)
+            && !normalized.contains("/search")
+        return AccessDenied(
+            privileges: privilege(for: normalized, version: version).map { [$0] } ?? [], write: write, endpoint: path)
+    }
+
+    private func send(_ path: String, query: [URLQueryItem], body: Data?) async throws -> (Data, Int) {
         var url = try profile.origin().appending(path: "api/" + path)
         if !query.isEmpty { url.append(queryItems: query) }
         var request = URLRequest(url: url)
@@ -389,28 +604,117 @@ struct API: Sendable {
         request.setValue("Basic " + auth, forHTTPHeaderField: "Authorization")
         guard !line.closed else { throw CancellationError() }
         let (data, response): (Data, URLResponse)
-        if Self.slow.contains(path) {
+        if let timeout = Self.extendedTimeouts[Self.snakeCase(path)] {
             let config = session.configuration
-            config.timeoutIntervalForRequest = 180
-            config.timeoutIntervalForResource = 200
+            config.timeoutIntervalForRequest = timeout
+            config.timeoutIntervalForResource = timeout + 20
             let patient = URLSession(configuration: config, delegate: trust, delegateQueue: nil)
             defer { patient.finishTasksAndInvalidate() }
             (data, response) = try await patient.data(for: request)
-        } else { do { (data, response) = try await session.data(for: request) } catch let lost as URLError
-            where lost.code == .networkConnectionLost && body == nil
-        {
-            // The firewall closed an idle connection. Reading again is safe. Changes are never repeated.
-            guard !line.closed else { throw CancellationError() }
-            (data, response) = try await session.data(for: request)
-        } }
-        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
-        case 200: return data
-        case 401: throw Problem("Check your API key and secret.")
-        case 403: throw Problem("Access denied. Check the API user’s privileges.")
-        case 404: throw Problem("This endpoint is unavailable on this firewall.")
-        case let code: throw Problem("Unexpected HTTP response (\(code)).")
+        } else {
+            do { (data, response) = try await session.data(for: request) } catch let lost as URLError
+                where lost.code == .networkConnectionLost && body == nil
+            {
+                // The firewall closed an idle connection. Reading again is safe. Changes are never repeated.
+                guard !line.closed else { throw CancellationError() }
+                (data, response) = try await session.data(for: request)
+            }
+        }
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// History is persisted. Classify the appliance's error without copying raw HTML, logs or credentials.
+    static func firewallError(_ data: Data, code: Int, path: String, write: Bool) -> Problem {
+        let route = path.split(separator: "/").prefix(3).joined(separator: "/")
+        let method = write ? "POST" : "GET"
+        let summary = "HTTP \(code) for \(method) /api/\(route). "
+        let response = data.count <= 65536 ? try? object(data) : nil
+        let reason = ["errorMessage", "message", "error", "detail", "status"]
+            .compactMap { response?[$0] as? String }.joined(separator: " ").lowercased()
+        let hint: String
+        if reason.contains("user-config-readonly") || reason.contains("deny config write") {
+            var problem = Problem(summary + "OPNsense reports that the API account is read-only (System: Deny config write).")
+            problem.readOnly = true
+            return problem
+        } else if reason.contains("denied for write access") || reason.contains("permission denied")
+            || reason.contains("access denied") {
+            hint = "OPNsense reported a permission error. Check the API account’s access and the firewall logs."
+        } else if reason.contains("no space left") {
+            hint = "OPNsense reported that storage is full."
+        } else if reason.contains("read-only file system") {
+            hint = "OPNsense reported a read-only filesystem."
+        } else if reason.contains("validation") || response?["validations"] != nil {
+            hint = "OPNsense reported a validation error. Check the field values and the firewall logs."
+        } else if reason.contains("invalid utf") || reason.contains("invalid encoding") {
+            hint = "OPNsense reported a text encoding error."
+        } else if code == 500 && write && !route.contains("/search") {
+            hint = "Check the OPNsense system logs and the API account’s privileges. “System: Deny config write” can cause this error even when reads work."
+        } else {
+            hint = "Check the OPNsense system logs at this time for the server error."
+        }
+        return Problem(summary + hint)
+    }
+
+    func request(_ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
+        // The services list is a read-only search which requires a POST body.
+        if profile.readOnly && body != nil && path != SectionID.services.path {
+            throw Problem("Read-only mode prevents changes to this firewall.")
+        }
+        if APICompatibilityCache.shared.version(for: profile.address)?.supported == false {
+            throw Problem(OPNsenseVersion.unsupportedMessage)
+        }
+        let candidates = candidatePaths(for: path)
+        let isRead = body == nil || path.contains("/search")
+        let canFallback = isRead && candidates.count > 1
+        var reportPath = candidates[0].path
+        var reportCode = 0
+        for (index, candidate) in candidates.enumerated() {
+            if index > 0 && !canFallback { break }
+            let (data, code) = try await send(candidate.path, query: query, body: body)
+            if code == 200 {
+                if data.isEmpty, let unavailable = Self.unavailableFeature(path) { throw unavailable }
+                if candidates.count > 1 {
+                    APICompatibilityCache.shared.record(candidate.style, for: profile.address, path: path)
+                }
+                return data
+            }
+            let serverError = (500...599).contains(code)
+                && (candidate.path.hasPrefix("firewall/") || candidate.path.hasPrefix("unbound/"))
+            if serverError || (!isRead && code >= 400) {
+                let problem = Self.firewallError(data, code: code, path: candidate.path, write: !isRead)
+                if serverError || problem.readOnly { throw problem }
+            }
+            if code == 401 { throw Problem("Check your API key and secret.") }
+            if index == 0 {
+                reportPath = candidate.path
+                reportCode = code
+            } else if reportCode == 404 && code == 403 {
+                reportPath = candidate.path
+                reportCode = code
+            }
+            if code != 403 && code != 404 { break }
+        }
+        switch reportCode {
+        case 403: throw Self.accessDenied(for: reportPath, body: body, version: effectiveVersion)
+        case 404: throw Self.unavailableFeature(path) ?? Problem("This endpoint is unavailable on this firewall.")
+        default:
+            let route = reportPath.split(separator: "/").prefix(3).joined(separator: "/")
+            let method = body == nil ? "GET" : "POST"
+            throw Problem("Unexpected HTTP response (\(reportCode)) for \(method) \(route).")
         }
     }
+    // Detect actual endpoint availability. Point releases can add APIs within a release family.
+    static func unavailableFeature(_ path: String) -> Problem? {
+        let route = snakeCase(path)
+        if route.hasPrefix("firewall/d_nat/") {
+            return Problem("The port forwarding API is unavailable on this release. Use Firewall → NAT in the OPNsense console. mSense verified this API on 26.1.6 and 26.7.")
+        }
+        if route.hasPrefix("unbound/settings/") && route.contains("_dnsbl") {
+            return Problem("This release did not return individual DNS blocklists. Manage them under Unbound DNS in the OPNsense console.")
+        }
+        return nil
+    }
+
     static func parse(_ data: Data, _ section: SectionID) throws -> [Row] {
         let json = try JSONSerialization.jsonObject(with: data)
         let root = json as? Object

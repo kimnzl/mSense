@@ -154,7 +154,8 @@ final class WatchTests: XCTestCase {
         XCTAssertTrue(Probe.unanswered(URLError(.timedOut)))
         XCTAssertFalse(Probe.unanswered(URLError(.cannotConnectToHost, userInfo: ["_kCFStreamErrorCodeKey": 61])))
         XCTAssertFalse(Probe.unanswered(URLError(.notConnectedToInternet)))
-        XCTAssertEqual(API.slow, [Resource.blocklist.applyPath, "trafficshaper/service/reconfigure"])
+        XCTAssertEqual(API.extendedTimeouts[Resource.blocklist.applyPath], 180)
+        XCTAssertEqual(API.extendedTimeouts["trafficshaper/service/reconfigure"], 180)
     }
     #if os(iOS)
         func testOldLoginMovesToWidgets() throws {
