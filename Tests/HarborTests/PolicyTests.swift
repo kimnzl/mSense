@@ -6,6 +6,7 @@ import XCTest
 private actor ApplianceDouble {
     enum Failure {
         case none, validation, lostApply, badSavepoint, missingUUID, wrongReadback, denied, missingConfirmation
+        case rejectedSave, lostSave
     }
     private let fail: Failure
     private var records: [String: Row] = [Demo.uuid(1): Demo.rules[0]]
@@ -68,11 +69,13 @@ private actor ApplianceDouble {
             }
             guard let rule = try API.object(data!)["rule"] as? Row else { throw Problem("No rule in request") }
             payload = rule
+            if fail == .rejectedSave { throw Problem("HTTP 500") }
             let target = id.isEmpty ? Demo.uuid(2) : id
             var result = records[target] ?? Demo.schema(.rule, rows: Demo.rows).values
             result.merge(rule) { _, new in new }
             result["uuid"] = target
             records[target] = result
+            if fail == .lostSave { throw Problem("HTTP 500") }
             return try pack(["result": "saved", "uuid": fail == .missingUUID ? "" : target])
         case "toggleRule":
             guard components.count == 5, ["0", "1"].contains(components[4]) else {
@@ -125,6 +128,60 @@ final class PolicyTests: XCTestCase {
         let last = await appliance.requests.last
         XCTAssertEqual(last, "POST firewall/filter/cancelRollback/1726231234.0097")
     }
+    func testAIRenameAfterServerError() async throws {
+        let name = "Allow Tailscale to firewall – TCP/UDP 41641"
+        let request = EditRequest(intent: .edit, row: Demo.rules[0], seed: ["description": name], proposed: "Rename")
+        for failure in [ApplianceDouble.Failure.none, .rejectedSave, .lostSave] {
+            let appliance = ApplianceDouble(fail: failure)
+            let client = appliance.client()
+            let change = try await client.prepare(request).filled(with: request.seed)
+            do {
+                _ = try await client.commit(change, timed: false)
+                XCTAssertEqual(failure, .none)
+            } catch let error as CommitFailure {
+                XCTAssertEqual(error.stage, "Save")
+                XCTAssertTrue(error.message.contains("HTTP 500"))
+                XCTAssertTrue(error.message.contains("Description"))
+                XCTAssertTrue(error.message.contains(failure == .lostSave ? "match the proposal" : "unchanged"))
+            }
+            let calls = await appliance.requests
+            let patch = await appliance.payload
+            XCTAssertEqual(patch, ["description": name])
+            XCTAssertEqual(calls.filter { $0.contains("/setRule/") }.count, 1)
+            XCTAssertEqual(calls.filter { $0.contains("/apply") }.count, failure == .none ? 1 : 0)
+            XCTAssertEqual(calls.last, "GET firewall/filter/getRule/" + Demo.uuid(1))
+        }
+    }
+
+    func testGenericSaveErrorSuggestsCheckingReadOnlyAccess() {
+        for (path, code, write, expected) in [
+            ("firewall/filter/set_rule", 500, true, true),
+            ("firewall/d_nat/toggleRule", 500, true, true),
+            ("firewall/filter/get_rule", 500, false, false),
+            ("firewall/filter/searchRule", 500, true, false),
+            ("firewall/filter/set_rule", 503, true, false),
+        ] {
+            let issue = API.firewallError(Data(), code: code, path: path, write: write)
+            XCTAssertEqual(issue.localizedDescription.contains("System: Deny config write"), expected)
+        }
+    }
+
+    func testFirewallHTTPDiagnosticsExcludeRawServerData() {
+        let path = "firewall/filter/set_rule/" + Demo.uuid(1)
+        for (body, expected) in [
+            (#"{"errorMessage":"User PRIVATE denied for write access (user-config-readonly set)"}"#, "read-only"),
+            (#"{"message":"No space left on device PRIVATE"}"#, "storage"),
+            (#"{"error":"validation failed PRIVATE"}"#, "validation"),
+            ("<html>PRIVATE</html>", "system logs"),
+        ] {
+            let problem = API.firewallError(Data(body.utf8), code: 500, path: path, write: true)
+            XCTAssertTrue(problem.localizedDescription.contains("POST /api/firewall/filter/set_rule"))
+            XCTAssertTrue(problem.localizedDescription.contains(expected))
+            XCTAssertFalse(problem.localizedDescription.contains("PRIVATE"))
+            XCTAssertFalse(problem.localizedDescription.contains(Demo.uuid(1)))
+        }
+    }
+
     func testEditPatchOnlyAndRestore() async throws {
         let appliance = ApplianceDouble()
         let client = appliance.client()
@@ -201,7 +258,11 @@ final class PolicyTests: XCTestCase {
                 XCTFail("Should fail for \(failure)")
             } catch {
                 if failure == .validation { XCTAssertTrue(error.localizedDescription.contains("Invalid port")) }
-                if failure == .lostApply { XCTAssertNotNil((error as? CommitFailure)?.revision) }
+                if failure == .lostApply {
+                    XCTAssertNotNil((error as? CommitFailure)?.revision)
+                    XCTAssertEqual((error as? CommitFailure)?.stage, "Apply")
+                }
+                if failure == .wrongReadback { XCTAssertEqual((error as? CommitFailure)?.stage, "Verify") }
             }
             let calls = await appliance.requests
             XCTAssertFalse(calls.contains { $0.contains("cancelRollback") })

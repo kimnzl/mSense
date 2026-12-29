@@ -65,13 +65,18 @@ import XCTest
             do {
                 _ = try await model.prepare(request)
                 XCTFail("\(name) = \(value) was accepted")
-            } catch {}
+            } catch {
+                XCTAssertEqual(model.history.first?.details, error.localizedDescription)
+                XCTAssertEqual(model.history.first?.ai, true)
+            }
         }
         // An unknown alias passes to the editor, which refuses it.
         var request = EditRequest(seed: ["description": "Test", "source_net": "No_Such_Alias"])
         request.proposed = "Test"
         let change = try await model.prepare(request)
         XCTAssertFalse(change.errors().isEmpty)
+        XCTAssertEqual(model.history.first?.stage, "Validate suggestion")
+        XCTAssertEqual(model.history.count, 6)
     }
 
     func testOnlyKnownRecordsCanBeChanged() throws {

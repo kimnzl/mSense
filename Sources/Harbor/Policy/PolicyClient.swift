@@ -242,16 +242,52 @@ struct PolicyClient: Sendable {
                         "destination_net", "protocol", "destination_port",
                     ].contains(key)
             } : change.payload
-        let differences = keys.keys.filter { key in
+        let differences = differingKeys(change, expected: keys, current: current)
+        guard differences.isEmpty else {
+            throw Problem(
+                "Saved values differ for " + differences.sorted().map { FormSchema.title($0) }.joined(separator: ", ") + ".")
+        }
+    }
+
+    private func differingKeys(_ change: Change, expected keys: Row, current: Row) -> [String] {
+        keys.keys.filter { key in
             let desired = keys[key] ?? ""
             let actual = current[key] ?? ""
             if change.schema.many.contains(key) { return actual.csv.sorted() != desired.csv.sorted() }
             return actual != desired
         }
-        guard differences.isEmpty else {
-            throw Problem(
-                "Saved values differ for " + differences.sorted().map { FormSchema.title($0) }.joined(separator: ", ") + ".")
+    }
+
+    /// A lost reply can follow a committed write. Only inspect the saved configuration.
+    private func inspectFailedSave(_ change: Change) async -> String {
+        let kind = change.resource
+        guard [.rule, .forward, .outbound].contains(kind) else { return "" }
+        let suffix = " mSense didn’t send Apply."
+        guard let id = change.uuid else {
+            return " Check for a newly saved \(kind.rawValue) before creating another." + suffix
         }
+        if change.intent == .remove {
+            do {
+                try await confirmAbsent(change, id: id)
+                return " The record is absent from the saved list." + suffix
+            } catch {
+                return " Couldn’t confirm deletion. " + error.localizedDescription + suffix
+            }
+        }
+        let fields = change.displayKeys.map { FormSchema.title($0, in: kind) }.joined(separator: ", ")
+        let prefix = " Fields sent: " + fields + ". "
+        guard let current = try? await read(kind, uuid: id).values else {
+            return prefix + "Couldn’t read the saved record." + suffix
+        }
+        if change.payload.count == 1, change.payload[kind.enabledKey] != nil {
+            let state = current.isEnabled ? "enabled" : "disabled"
+            return prefix + "The saved \(kind.rawValue) is now \(state)." + suffix
+        }
+        if current == change.original { return prefix + "The saved record is unchanged." + suffix }
+        let differences = differingKeys(change, expected: change.payload, current: current)
+        if differences.isEmpty { return prefix + "The saved values match the proposal." + suffix }
+        let labels = differences.sorted().map { FormSchema.title($0, in: kind) }.joined(separator: ", ")
+        return prefix + "The saved record changed. Values differ for " + labels + "." + suffix
     }
 
     /// Server transaction. No mutation is retried and no fallback silently drops a savepoint.
@@ -268,16 +304,19 @@ struct PolicyClient: Sendable {
         let savedID: String
         do { savedID = try await write(change) } catch let validation as ValidationFailure { throw validation } catch {
             // Never automatically restore an entire model on validation or network errors.
-            throw CommitFailure(message: error.localizedDescription, revision: revision, started: nil, permissionFailure: error)
+            let message = error.localizedDescription + (await inspectFailedSave(change))
+            throw CommitFailure(message: message, revision: revision, started: nil, permissionFailure: error)
         }
         let now = Date()
+        var stage = "Apply"
         do {
             try await checked(change.resource.applyPath + (revision.map { "/" + $0 } ?? ""))
+            stage = "Verify"
             try await verify(change, id: savedID)
         } catch {
             throw CommitFailure(
-                message: "The change was saved, but apply or verification failed. " + error.localizedDescription,
-                revision: revision, started: now, savedID: savedID, permissionFailure: error)
+                message: "The change was saved, but " + stage.lowercased() + " failed. " + error.localizedDescription,
+                revision: revision, started: now, savedID: savedID, stage: stage, permissionFailure: error)
         }
         return Receipt(uuid: savedID, revision: revision, started: now)
     }

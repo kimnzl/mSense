@@ -790,9 +790,23 @@ struct Sample: Identifiable {
     }
 
     func prepare(_ request: EditRequest) async throws -> Change {
-        let change = try await blank(request)
-        if request.proposed != nil && !request.intent.direct { return try change.filled(with: request.seed) }
-        return change
+        guard request.proposed != nil else { return try await blank(request) }
+        var stage = "Load editor"
+        do {
+            let change = try await blank(request)
+            stage = "Fill suggested fields"
+            let prepared = request.intent.direct ? change : try change.filled(with: request.seed)
+            let issues = prepared.errors()
+            if !issues.isEmpty && !Task.isCancelled {
+                logFailure(request.operation, stage: "Validate suggestion", reason: issues.joined(separator: "\n"), ai: true)
+            }
+            return prepared
+        } catch {
+            if !Task.isCancelled && !(error is CancellationError) {
+                logFailure(request.operation, stage: stage, reason: error.localizedDescription, ai: true)
+            }
+            throw error
+        }
     }
     private func blank(_ request: EditRequest) async throws -> Change {
         if let reason = editRestriction(request.resource) { throw Problem(reason) }

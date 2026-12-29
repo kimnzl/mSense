@@ -416,6 +416,7 @@ In **Change History**, select **AI only** and filter by **Failed** or **Unconfir
 | --- | --- |
 | "Check your API key and secret" | Import the key file again, or create a new key. |
 | "Access denied" | Add the missing privilege from the table above. |
+| HTTP 500 during Save | Check the API user for `System: Deny config write` even if the error doesn’t mention permissions. This privilege can cause HTTP 500 on saves while reads still work. Keep it enabled for intentional read-only access. Compare **Change History → Details** with the firewall logs and check for saved or pending changes before retrying. |
 | Cannot connect | Open the same address in a browser. Check that it starts with `https://` and has the right port. If macOS blocked it, allow mSense under **System Settings → Privacy & Security → Local Network**. |
 | macOS says mSense can't be opened | Allow it once under **System Settings → Privacy & Security**. See [Install on a Mac](#install-on-a-mac). |
 | macOS keeps asking for the Keychain | Choose **Always Allow**. If you build the app yourself, the question returns after a rebuild unless the app is signed with an Apple Development certificate. You can create one in Xcode under **Settings → Accounts → Manage Certificates**. |

@@ -31,7 +31,15 @@ struct Editor: View {
     }
     var target: String { live ? model.profile.address : "Demo · local changes only" }
     var isPending: Bool { revision != nil || demoPending }
-    var title: String { request.intent.rawValue + " " + request.resource.rawValue }
+    var title: String { request.operation }
+    private func logFailure(_ stage: String, _ reason: String, unconfirmed: Bool = false) {
+        let name = change.map { item in
+            let old = item.resource.title(item.original)
+            let label = item.intent == .edit && old != item.title ? old + " → " + item.title : item.title
+            return title + " · " + label
+        } ?? title
+        model.logFailure(name, stage: stage, reason: reason, ai: request.proposed != nil, unconfirmed: unconfirmed)
+    }
     /// Matches the "New rule" button that opened it.
     var heading: String { request.intent == .add ? "New " + request.resource.rawValue : title }
     var height: CGFloat { screenHeight(520, 730, margin: 110) }
@@ -146,7 +154,7 @@ struct Editor: View {
                         Button("Review changes", systemImage: "arrow.right") {
                             let issues = change?.errors() ?? []
                             error = issues.joined(separator: "\n")
-                            if issues.isEmpty { reviewing = true }
+                            if issues.isEmpty { reviewing = true } else { logFailure("Review", error) }
                         }.buttonStyle(Primary()).keyboardShortcut(.return, modifiers: .command)
                     }
                 }
@@ -246,6 +254,7 @@ struct Editor: View {
         guard !model.migrationPending else { ui.sheet = .migration; return }
         guard change.errors().isEmpty else {
             error = change.errors().joined(separator: "\n")
+            logFailure("Validate before applying", error)
             return
         }
         busy = true
@@ -285,10 +294,11 @@ struct Editor: View {
             revision = failure.revision
             started = failure.revision == nil ? nil : failure.started
             self.error = failure.message + " Check for pending settings before retrying."
-            model.logFailure(title, stage: failure.stage, reason: self.error, ai: request.proposed != nil, unconfirmed: true)
+            logFailure(failure.stage, self.error, unconfirmed: true)
         } catch {
             model.recordWriteFailure(error, resource: change.resource)
             self.error = error.localizedDescription
+            logFailure(error is ValidationFailure ? "Save" : "Preflight", self.error)
         }
     }
     func keep() async {
@@ -307,6 +317,7 @@ struct Editor: View {
                 try await client.keep(revision)
             } catch {
                 self.error = error.localizedDescription
+                logFailure("Verify and keep", self.error, unconfirmed: true)
                 return
             }
         }
@@ -327,12 +338,14 @@ struct Editor: View {
                     do { try await client.keep(revision) } catch {
                         self.error =
                             "Restored the previous rules. Waiting for the original timer to finish before allowing more changes."
+                        logFailure("Cancel rollback timer", self.error + " " + error.localizedDescription, unconfirmed: true)
                         waitingForExpiry = true
                         return
                     }
                 }
             } catch {
                 self.error = error.localizedDescription
+                logFailure("Restore previous rules", self.error, unconfirmed: true)
                 return
             }
         } else if demoPending {
@@ -364,16 +377,19 @@ struct Editor: View {
                     + error.localizedDescription
             }
         }
-        model.logFailure(title, stage: "Confirmation expired", reason: error.isEmpty ? "Previous rules restored." : error,
-            ai: request.proposed != nil, unconfirmed: !error.isEmpty)
+        logFailure("Confirmation expired", error.isEmpty ? "Previous rules restored." : error,
+            unconfirmed: !error.isEmpty)
     }
     func finish(_ outcome: String) async {
         guard let change else { return }
         model.writing = false
-        if !outcome.hasPrefix("Restored") { model.completed.insert(request.id) }
+        let restored = outcome.hasPrefix("Restored")
+        if !restored { model.completed.insert(request.id) }
         let summary = change.displayKeys.map { FormSchema.title($0) + " → " + (change.fields[$0] ?? "") }.joined(
             separator: " · ")
-        model.report(outcome + " · " + change.title, title + (summary.isEmpty ? "" : "\n" + summary))
+        model.report(
+            outcome + " · " + change.title, title + (summary.isEmpty ? "" : "\n" + summary),
+            ai: request.proposed != nil, stage: model.live ? outcome : "Simulation · " + outcome)
         ui.sheet = nil
         ui.go(change.resource.section)
         if model.live {
