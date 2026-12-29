@@ -429,6 +429,17 @@ extension Dashboard {
                 .padding(Touch.on ? 12 : 24).transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
+    @ViewBuilder private var newItems: some View {
+        ForEach(Resource.allCases, id: \.self) { item in
+            Button("New " + item.rawValue, systemImage: item.section.icon) { ui.new(item) }
+                .disabled(model.editRestriction(item) != nil)
+        }
+        Button("New speed limit", systemImage: SectionID.limits.icon) { ui.sheet = .limit(LimitRequest()) }
+            .disabled(model.readOnly)
+        Button("New VPN", systemImage: SectionID.tunnels.icon) { ui.sheet = .vpn(.create) }
+            .disabled(model.vpnBlocked)
+    }
+
     @ToolbarContentBuilder var tools: some ToolbarContent {
         if !model.live {
             ToolbarItem {
@@ -463,21 +474,23 @@ extension Dashboard {
         ToolbarItem {
             let kind = ui.section.resource ?? .rule
             let title = ui.section == .tunnels ? "New VPN" : ui.section == .limits ? "New speed limit" : "New " + kind.rawValue
-            Menu {
-                ForEach(Resource.allCases, id: \.self) { item in
-                    Button("New " + item.rawValue, systemImage: item.section.icon) { ui.new(item) }
-                }
-                Button("New speed limit", systemImage: SectionID.limits.icon) { ui.sheet = .limit(LimitRequest()) }
-                Button("New VPN", systemImage: SectionID.tunnels.icon) { ui.sheet = .vpn(.create) }
-            } label: {
-                Label(title, systemImage: "plus").labelStyle(.titleAndIcon).fontWeight(.semibold)
-            } primaryAction: {
-                switch ui.section {
-                case .tunnels: ui.sheet = .vpn(.create)
-                case .limits: ui.sheet = .limit(LimitRequest())
-                default: ui.new(kind)
-                }
-            }.help(title + ". Hold for more")
+            let blocked = ui.section == .tunnels ? model.vpnBlocked
+                : ui.section == .limits ? model.readOnly : model.editRestriction(kind) != nil
+            if blocked {
+                Menu("New", systemImage: "plus") { newItems }
+            } else {
+                Menu {
+                    newItems
+                } label: {
+                    Label(title, systemImage: "plus").labelStyle(.titleAndIcon).fontWeight(.semibold)
+                } primaryAction: {
+                    switch ui.section {
+                    case .tunnels: ui.sheet = .vpn(.create)
+                    case .limits: ui.sheet = .limit(LimitRequest())
+                    default: ui.new(kind)
+                    }
+                }.help(title + ". Hold for more")
+            }
         }
     }
 }
@@ -543,10 +556,10 @@ struct HarborCommands: Commands {
             Button(Touch.on ? "Pair with Your Mac…" : "Pair iPhone or iPad…") { run { ui.sheet = .pairing } }.disabled(blocked)
         }
         CommandGroup(replacing: .newItem) {
-            Button("New Rule") { run { ui.new(.rule) } }.keyboardShortcut("n").disabled(blocked)
+            Button("New Rule") { run { ui.new(.rule) } }.keyboardShortcut("n").disabled(blocked || model.editRestriction(.rule) != nil)
             Menu("New") {
                 ForEach(Resource.allCases.filter { $0 != .rule }, id: \.self) { kind in
-                    Button("New " + kind.rawValue) { run { ui.new(kind) } }
+                    Button("New " + kind.rawValue) { run { ui.new(kind) } }.disabled(model.editRestriction(kind) != nil)
                 }
             }.disabled(blocked)
         }
@@ -571,9 +584,9 @@ struct HarborCommands: Commands {
             ForEach(Array(SectionID.groups.flatMap { $0.1 }.enumerated()), id: \.element) { index, id in
                 if index < 9 {
                     Button(id.rawValue) { run { ui.go(id) } }
-                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1)))).disabled(blocked)
+                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1)))).disabled(blocked || model.pageBlocked(id))
                 } else {
-                    Button(id.rawValue) { run { ui.go(id) } }.disabled(blocked)
+                    Button(id.rawValue) { run { ui.go(id) } }.disabled(blocked || model.pageBlocked(id))
                 }
             }
         }
@@ -606,7 +619,9 @@ struct Sidebar: View {
                                 HStack {
                                     Text(id.rawValue).fontWeight(active ? .semibold : .regular).lineLimit(1)
                                     Spacer(minLength: 0)
-                                    if let issue = model.issues[id] {
+                                    if model.pageBlocked(id) {
+                                        Image(systemName: "lock.fill").foregroundStyle(Color.amber)
+                                    } else if let issue = model.issues[id] {
                                         Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color.amber)
                                             .help(issue).accessibilityLabel("Unavailable")
                                     }
@@ -618,7 +633,9 @@ struct Sidebar: View {
                             } icon: {
                                 Image(systemName: id.icon).symbolRenderingMode(.hierarchical)
                             }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).badge(count(id)).listItemTint(Color.accent)
+                        }.buttonStyle(.plain).disabled(model.pageBlocked(id))
+                            .help(model.pageBlocked(id) ? "Unavailable. Check Settings → API access." : id.rawValue)
+                            .badge(count(id)).listItemTint(Color.accent)
                             .accessibilityAddTraits(active ? .isSelected : [])
                             .listRowBackground(
                                 RoundedRectangle(cornerRadius: Touch.size(9, 14), style: .continuous)

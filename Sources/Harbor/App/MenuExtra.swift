@@ -62,10 +62,10 @@ struct MenuExtra: View {
                 }.buttonStyle(.plain).disabled(blocked)
             }
             HStack(spacing: 8) {
-                tile("Rules", "shield.lefthalf.filled") { ui.go(.rules) }
-                tile("Log", "waveform.path.ecg") { ui.go(.logs) }
-                tile("Devices", "desktopcomputer") { ui.go(.devices) }
-                tile("New rule", "plus") { ui.new(.rule) }
+                tile("Rules", "shield.lefthalf.filled") { ui.go(.rules) }.disabled(model.pageBlocked(.rules))
+                tile("Log", "waveform.path.ecg") { ui.go(.logs) }.disabled(model.pageBlocked(.logs))
+                tile("Devices", "desktopcomputer") { ui.go(.devices) }.disabled(model.pageBlocked(.devices))
+                tile("New rule", "plus") { ui.new(.rule) }.disabled(model.editRestriction(.rule) != nil)
             }.disabled(blocked)
             HStack {
                 Button("Open mSense") { show {} }.buttonStyle(Primary())

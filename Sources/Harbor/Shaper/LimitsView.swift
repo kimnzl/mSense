@@ -26,7 +26,7 @@ struct LimitsView: View {
             EmptyCard(
                 image: SectionID.limits.icon, title: "No speed limits",
                 hint: "Keep one device from using up your whole connection. Set how fast it may download and upload.")
-            Button("New speed limit", systemImage: "plus") { ui.sheet = .limit(LimitRequest()) }.buttonStyle(Primary()).padding(.bottom, 24)
+            Button("New speed limit", systemImage: "plus") { ui.sheet = .limit(LimitRequest()) }.buttonStyle(Primary()).disabled(model.readOnly).padding(.bottom, 24)
         }.panel()
     }
     private func list(_ state: ShaperState) -> some View {
@@ -88,7 +88,7 @@ private struct LimitRow: View {
                     message: "The console rule “\(rival.name)” comes first, so this limit may have no effect. Change the order in the console.",
                     icon: "exclamationmark.triangle.fill", tint: .amber)
             }
-        }.padding(.horizontal, 16).padding(.vertical, 12).contextMenu { actions }.disabled(model.writing)
+        }.padding(.horizontal, 16).padding(.vertical, 12).contextMenu { actions }.disabled(model.writing || model.readOnly)
     }
     private var speeds: some View {
         HStack(spacing: 14) {
@@ -166,7 +166,7 @@ struct LimitSheet: View {
                 RowSpacer()
                 if !Touch.on { Button("Cancel") { ui.sheet = nil }.keyboardShortcut(.cancelAction).buttonStyle(Quiet()) }
                 Button(button) { Task { await run() } }.keyboardShortcut(.defaultAction).buttonStyle(Primary(danger: request.task == .remove))
-                    .disabled(fields && (address.clean.isEmpty || down.clean.isEmpty && up.clean.isEmpty))
+                    .disabled(model.readOnly || (fields && (address.clean.isEmpty || down.clean.isEmpty && up.clean.isEmpty)))
             }
         }.disabled(busy).sheetFit(460, padding: 24, height: 560, short: !fields)
             .sheetBar(request.headline, model.address, closable: !busy) { ui.sheet = nil }

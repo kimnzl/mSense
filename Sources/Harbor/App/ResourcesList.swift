@@ -276,28 +276,30 @@ struct ResourceMenu: View {
     }
     @ViewBuilder var body: some View {
         if let resource = section.resource, resource.editable(row) {
-            Button("Edit", systemImage: "pencil") { launch(resource, .edit) }
-            Button(row.isEnabled ? "Disable" : "Enable", systemImage: "power") {
-                launch(resource, row.isEnabled ? .disable : .enable)
-            }
-            Button("Duplicate", systemImage: "plus.square.on.square") { launch(resource, .duplicate) }
+            Group {
+                Button("Edit", systemImage: "pencil") { launch(resource, .edit) }
+                Button(row.isEnabled ? "Disable" : "Enable", systemImage: "power") {
+                    launch(resource, row.isEnabled ? .disable : .enable)
+                }
+                Button("Duplicate", systemImage: "plus.square.on.square") { launch(resource, .duplicate) }
+            }.disabled(model.editRestriction(resource) != nil)
             if section == .aliases {
                 Button("Find rules using this alias", systemImage: "shield") { ui.go(.rules, query: row.firstValue("name")) }
             }
             Divider()
-            Button("Delete", systemImage: "trash", role: .destructive) { launch(resource, .remove) }
+            Button("Delete", systemImage: "trash", role: .destructive) { launch(resource, .remove) }.disabled(model.editRestriction(resource) != nil)
         } else if section == .services && !row.flag("locked") {
             ForEach(ServiceAction.available(for: row)) { action in
-                Button(action.rawValue.capitalized, systemImage: action.icon) { ui.sheet = .service(row, action) }
+                Button(action.rawValue.capitalized, systemImage: action.icon) { ui.sheet = .service(row, action) }.disabled(model.readOnly)
             }
         } else if [.devices, .logs, .leases].contains(section), Change.addressFamily(from) != nil {
             Button("Create rule for this address", systemImage: "plus") {
                 ui.new(.rule, seed: row.ruleSeed(section: section, interfaces: model.rows[.interfaces] ?? []))
-            }
+            }.disabled(model.editRestriction(.rule) != nil)
             if section != .logs && (try? model.home(of: from)) != nil {
                 Button(model.limit(from) == nil ? "Limit speed" : "Change speed limit", systemImage: SectionID.limits.icon) {
                     ui.sheet = .limit(model.limiting(from))
-                }
+                }.disabled(model.readOnly)
             }
             Button("Find rules for this address", systemImage: "shield") { ui.go(.rules, query: from) }
             Button("Find log events", systemImage: "waveform.path.ecg") { ui.go(.logs, query: from) }
@@ -307,7 +309,9 @@ struct ResourceMenu: View {
                 model.selectInterface(row.field("device"))
                 ui.go(.overview)
             }
-            Button("New rule for interface", systemImage: "plus") { ui.new(.rule, seed: ["interface": row.field("identifier")]) }
+            Button("New rule for interface", systemImage: "plus") {
+                ui.new(.rule, seed: ["interface": row.field("identifier")])
+            }.disabled(model.editRestriction(.rule) != nil)
             Button("Find interface rules", systemImage: "shield") {
                 ui.go(.rules)
                 ui.interface = row.field("description")

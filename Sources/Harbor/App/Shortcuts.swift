@@ -20,12 +20,14 @@ struct QuickSearch: View {
         list += SectionID.groups.flatMap { $0.1 }.enumerated().map {
             Hit(section: $1, name: $1.rawValue, hint: $0 < 9 && !Touch.on ? "⌘\($0 + 1)" : "Go")
         }
+        list.removeAll { model.pageBlocked($0.section) || ($0.create && model.editRestriction(.rule) != nil) }
         guard !query.clean.isEmpty else { return list }
         list = list.filter { $0.name.localizedCaseInsensitiveContains(query.clean) }
         for id in [
             SectionID.rules, .devices, .interfaces, .gateways, .aliases, .leases, .dns, .blocklists, .nat, .outbound, .services,
             .tunnels, .logs,
         ] {
+            if model.pageBlocked(id) { continue }
             var found = (id == .rules ? model.inventory : model.rows[id] ?? []).filter { $0.matches(query) }
             if id == .logs {
                 // One entry per rule. The newest event stands for the rest.

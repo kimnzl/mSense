@@ -152,9 +152,12 @@ struct MigrationScreen:View {
         case .backup:
             Button("Back"){flow.page = .review}.buttonStyle(Quiet())
             RowSpacer()
-            if archived,let plan = flow.plan {
-                Button(handset ? "Stage rules" : flow.demo ? "Stage sample rules" : "Stage \(plan.count) disabled rules",systemImage:"square.stack.3d.up"){Task{await flow.stage(model)}}
-                    .buttonStyle(Primary()).disabled(!flow.consent.canStage(plan) || model.busy)
+            if archived, let plan = flow.plan {
+                Button(
+                    handset ? "Stage rules" : flow.demo ? "Stage sample rules" : "Stage \(plan.count) disabled rules",
+                    systemImage: "square.stack.3d.up"
+                ) { Task { await flow.stage(model) } }
+                .buttonStyle(Primary()).disabled(!flow.consent.canStage(plan) || model.busy || model.editRestriction(.rule) != nil)
             } else {
                 Button(Touch.on ? "Save encrypted backup" : "Save encrypted backup…",systemImage:"lock.doc"){saveBackup()}.buttonStyle(Primary())
                     .disabled(password.clean.count < 12 || password != repeatPassword)
@@ -162,9 +165,9 @@ struct MigrationScreen:View {
         case .staged:
             restoreButton
             RowSpacer()
-            Button(flow.demo ? "Start practice test" : "Start 60-second test",systemImage:"timer") {
-                if flow.demo {Task{await flow.test(model)}} else {confirmTrial = true}
-            }.buttonStyle(Primary()).disabled(!flow.confirmStart || model.busy)
+            Button(flow.demo ? "Start practice test" : "Start 60-second test", systemImage: "timer") {
+                if flow.demo { Task { await flow.test(model) } } else { confirmTrial = true }
+            }.buttonStyle(Primary()).disabled(!flow.confirmStart || model.busy || model.readOnly)
         case .trial:
             Button("Let test expire"){flow.testEnded = true}.buttonStyle(Quiet()).disabled(flow.testEnded)
             RowSpacer()
@@ -179,9 +182,10 @@ struct MigrationScreen:View {
             restoreButton
             RowSpacer()
             if let plan = flow.plan {
-                Button(flow.demo ? "Finish rehearsal" : "Switch to native rules",systemImage:"arrow.left.arrow.right") {
-                    if flow.demo {Task{await flow.retire(model)}} else {confirmRetirement = true}
-                }.buttonStyle(Primary(danger:!flow.demo)).disabled(!flow.consent.canRetire(plan))
+                Button(flow.demo ? "Finish rehearsal" : "Switch to native rules", systemImage: "arrow.left.arrow.right")
+                {
+                    if flow.demo { Task { await flow.retire(model) } } else { confirmRetirement = true }
+                }.buttonStyle(Primary(danger: !flow.demo)).disabled(!flow.consent.canRetire(plan) || model.readOnly)
             }
         case .installed:
             restoreButton

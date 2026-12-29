@@ -406,6 +406,10 @@ Widgets and alerts read the firewall directly, without a server in between. So t
 
 ## Troubleshooting
 
+mSense checks API access when you connect. Open **Settings → API access** or **System → API access** and choose **Refresh permissions** after changing privileges. The check reads pages and blank editor forms without saving or applying anything. **Readable** confirms only that read. Denied or unavailable pages and editors are disabled. Expand **Troubleshooting steps** for help. **Copy report** includes the release family, API mode, checks and logical routes. It omits credentials, hostnames and raw errors.
+
+The supported OPNsense APIs do not reliably expose all effective privileges for the current key. For accounts with `System: Deny config write`, enable **Read-only mode** in Settings and click **Connect** to save it. This also blocks service actions, VPN changes and firmware updates in mSense. The web console has its own login and permissions. When OPNsense explicitly reports the write restriction, mSense switches the connection to read-only. An unexplained HTTP 500 alone cannot establish that. A write-specific access denial disables the affected editor. After correcting permissions, refresh and choose **Allow another attempt** in API access. No change is retried automatically.
+
 In **Change History**, select **AI only** and filter by **Failed** or **Unconfirmed**. Search terms match across the title, stage, result and details. For example, enter `save 500` to find saves with HTTP 500 errors.
 
 | Problem | What to do |

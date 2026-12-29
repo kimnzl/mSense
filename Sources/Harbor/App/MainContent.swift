@@ -88,7 +88,12 @@ private struct Page: View {
                             .disabled(model.fetching)
                     }
                 }
-                if id.hasAPI && id != .overview && id != .tunnels && model.rows[id] == nil {
+                if let kind = id.resource, let reason = model.editRestriction(kind), model.issues[id] == nil {
+                    Notice(message: reason, icon: "lock.fill", tint: .amber)
+                }
+                if model.pageBlocked(id) {
+                    Button("Check API access in Settings") { ui.sheet = .settings }.buttonStyle(Quiet())
+                } else if id.hasAPI && id != .overview && id != .tunnels && model.rows[id] == nil {
                     if model.issues[id] == nil && model.error.isEmpty { LoadingRows() }
                 } else {
                     switch id {

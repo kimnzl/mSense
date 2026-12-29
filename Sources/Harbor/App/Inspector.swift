@@ -117,7 +117,7 @@ struct Inspector: View {
             VStack(spacing: 8) {
                 wide("Create rule", "plus", main: true) {
                     ui.new(.rule, seed: row.ruleSeed(section: section, interfaces: model.rows[.interfaces] ?? []))
-                }
+                }.disabled(model.editRestriction(.rule) != nil)
                 HStack(spacing: 8) {
                     if section != .logs {
                         wide("Activity", "waveform.path.ecg") { ui.go(.logs, query: source) }
@@ -128,17 +128,17 @@ struct Inspector: View {
                     let limit = model.limit(source)
                     wide(limit.map { "Speed limit: " + ($0.enabled ? $0.short : "paused") } ?? "Limit speed", SectionID.limits.icon) {
                         ui.sheet = .limit(model.limiting(source))
-                    }
+                    }.disabled(model.readOnly)
                 }
             }
         } else if let resource = section.resource, resource.editable(row) {
             VStack(spacing: 8) {
-                if !Touch.on || section == .aliases { edit(resource) }
+                if !Touch.on || section == .aliases { edit(resource).disabled(model.editRestriction(resource) != nil) }
                 HStack(spacing: 8) {
-                    if Touch.on && section != .aliases { edit(resource) }
+                    if Touch.on && section != .aliases { edit(resource).disabled(model.editRestriction(resource) != nil) }
                     wide(row.isEnabled ? "Disable" : "Enable", "power") {
                         ui.edit(EditRequest(resource: resource, intent: row.isEnabled ? .disable : .enable, row: row))
-                    }
+                    }.disabled(model.editRestriction(resource) != nil)
                     if section == .aliases {
                         wide(Touch.on ? "Rules" : "Find rules", "shield") { ui.go(.rules, query: row.field("name")) }
                     }
@@ -147,14 +147,14 @@ struct Inspector: View {
         } else if section == .services && !row.flag("locked") {
             HStack(spacing: 8) {
                 ForEach(ServiceAction.available(for: row)) { action in
-                    wide(action.rawValue.capitalized, action.icon) { ui.sheet = .service(row, action) }
+                    wide(action.rawValue.capitalized, action.icon) { ui.sheet = .service(row, action) }.disabled(model.readOnly)
                 }
             }
         } else if section == .interfaces {
             HStack(spacing: 8) {
                 wide("New rule", "plus", main: true) {
                     ui.new(.rule, seed: ["interface": row.field("identifier")])
-                }
+                }.disabled(model.editRestriction(.rule) != nil)
                 wide("Traffic", "chart.xyaxis.line") {
                     model.selectInterface(row.field("device"))
                     ui.go(.overview)

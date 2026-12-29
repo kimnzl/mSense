@@ -179,7 +179,7 @@ struct RuleList: View {
                             ? "Use New rule to create your first API-managed rule."
                             : "Choose Run order to include automatic rules, or create a new rule.")
                     if ui.ruleFilter == "Managed" {
-                        Button("New rule", systemImage: "plus") { ui.new(.rule) }.buttonStyle(Primary()).padding(
+                        Button("New rule", systemImage: "plus") { ui.new(.rule) }.disabled(model.editRestriction(.rule) != nil).buttonStyle(Primary()).padding(
                             .bottom, 24)
                     }
                 }
@@ -241,11 +241,12 @@ struct PolicyRow: View {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 12) {
                     Button {
-                        if managed && !Touch.on { edit(.edit) } else { ui.inspect(.rules, row) }
+                        if managed && !Touch.on && model.editRestriction(.rule) == nil { edit(.edit) } else { ui.inspect(.rules, row) }
                     } label: {
                         label
                     }.buttonStyle(.plain).help(tooltip)
                     control.frame(width: Touch.size(62, 64), alignment: Touch.on ? .trailing : .center)
+                        .disabled(managed && !model.migrationPending && (model.editRestriction(.rule) != nil || model.writing))
                     if !narrow {
                         Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 22, height: 24) }
                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 24)
@@ -337,18 +338,20 @@ struct RuleMenu: View {
     func edit(_ intent: Intent) { ui.edit(intent, row, pending: model.migrationPending) }
     @ViewBuilder var body: some View {
         if managed {
-            Button("Edit rule", systemImage: "pencil") { edit(.edit) }
-            Button(row.isEnabled ? "Disable" : "Enable", systemImage: "power") {
-                edit(row.isEnabled ? .disable : .enable)
-            }
-            Button(row.flag("log") ? "Stop logging" : "Log matches", systemImage: "list.bullet.rectangle") {
-                edit(.log)
-            }
-            Button("Duplicate", systemImage: "plus.square.on.square") { edit(.duplicate) }
+            Group {
+                Button("Edit rule", systemImage: "pencil") { edit(.edit) }
+                Button(row.isEnabled ? "Disable" : "Enable", systemImage: "power") {
+                    edit(row.isEnabled ? .disable : .enable)
+                }
+                Button(row.flag("log") ? "Stop logging" : "Log matches", systemImage: "list.bullet.rectangle") {
+                    edit(.log)
+                }
+                Button("Duplicate", systemImage: "plus.square.on.square") { edit(.duplicate) }
+            }.disabled(model.editRestriction(.rule) != nil)
         } else if row.origin == .legacy {
             Button("Review migration",systemImage:"arrow.left.arrow.right.square"){ui.reviewMigration(row)}
             if row.flag("harbor_export") {
-                Button("Copy to native draft", systemImage: "doc.on.doc") { ui.edit(EditRequest(legacySource: row)) }
+                Button("Copy to native draft", systemImage: "doc.on.doc") { ui.edit(EditRequest(legacySource: row)) }.disabled(model.editRestriction(.rule) != nil)
             }
             Button("Open legacy editor", systemImage: "macwindow") {
                 ui.console(
@@ -367,7 +370,7 @@ struct RuleMenu: View {
         }
         if managed {
             Divider()
-            Button("Delete rule", systemImage: "trash", role: .destructive) { edit(.remove) }
+            Button("Delete rule", systemImage: "trash", role: .destructive) { edit(.remove) }.disabled(model.editRestriction(.rule) != nil)
         }
     }
 }

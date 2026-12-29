@@ -66,6 +66,13 @@ struct PhoneSection: View {
     @Environment(Workspace.self) var ui
     let id: SectionID
     let browser: ConsoleSession
+    private var newItems: some View {
+        ForEach(Resource.allCases, id: \.self) { item in
+            Button("New " + item.rawValue, systemImage: item.section.icon) { ui.new(item) }
+                .disabled(model.editRestriction(item) != nil)
+        }
+    }
+
     var body: some View {
         Group {
             if id == .console { ConsoleView(browser: browser) } else { MainContent(fixed: id) }
@@ -81,20 +88,20 @@ struct PhoneSection: View {
             if id == .overview || id.resource != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     let kind = id.resource ?? .rule
-                    Menu {
-                        ForEach(Resource.allCases, id: \.self) { item in
-                            Button("New " + item.rawValue, systemImage: item.section.icon) { ui.new(item) }
-                        }
-                    } label: {
-                        Label("New " + kind.rawValue, systemImage: "plus")
-                    } primaryAction: {
-                        ui.new(kind)
-                    }.tint(Color.ink)
+                    if model.editRestriction(kind) != nil {
+                        Menu("New", systemImage: "plus") { newItems }.tint(Color.ink).disabled(model.readOnly)
+                    } else {
+                        Menu { newItems } label: {
+                            Label("New " + kind.rawValue, systemImage: "plus")
+                        } primaryAction: {
+                            ui.new(kind)
+                        }.tint(Color.ink)
+                    }
                 }
             }
             if id == .limits {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("New speed limit", systemImage: "plus") { ui.sheet = .limit(LimitRequest()) }.tint(Color.ink)
+                    Button("New speed limit", systemImage: "plus") { ui.sheet = .limit(LimitRequest()) }.tint(Color.ink).disabled(model.readOnly)
                 }
             }
             if id == .tunnels {
@@ -104,7 +111,7 @@ struct PhoneSection: View {
                         Button("Import file", systemImage: "square.and.arrow.down") { ui.sheet = .vpn(.bringIn) }
                     } label: {
                         Label("New VPN", systemImage: "plus")
-                    }.tint(Color.ink)
+                    }.tint(Color.ink).disabled(model.vpnBlocked)
                 }
             }
             if id == .overview && model.live && model.firewalls.count > 1 {
@@ -177,6 +184,7 @@ struct PhoneMore: View {
                 Section(SectionID.groups[index].0) {
                     ForEach(SectionID.groups[index].1.filter { !PhoneShell.tabs.contains($0) }) { id in
                         line(id.rawValue, id.icon, issue: model.issues[id], update: id == .system && model.update?.available == true) { ui.go(id) }
+                            .disabled(model.pageBlocked(id))
                     }
                     if index == 1 {
                         line("Rule Migration", "arrow.left.arrow.right") { ui.sheet = .migration }
