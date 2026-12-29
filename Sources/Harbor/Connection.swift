@@ -7,11 +7,89 @@ struct Problem: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
+struct OPNsenseVersion: Comparable, Equatable, Sendable {
+    let major: Int
+    let minor: Int
+    init(major: Int, minor: Int) {
+        self.major = major
+        self.minor = minor
+    }
+    init?(parsing raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let pattern = #"(?:^|OPNsense\s+)(\d+)\.(\d+)\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+            let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+            let majorRange = Range(match.range(at: 1), in: text),
+            let minorRange = Range(match.range(at: 2), in: text),
+            let major = Int(text[majorRange]), let minor = Int(text[minorRange])
+        else { return nil }
+        self.major = major
+        self.minor = minor
+    }
+    static func < (lhs: Self, rhs: Self) -> Bool { (lhs.major, lhs.minor) < (rhs.major, rhs.minor) }
+    static let minimum = Self(major: 25, minor: 1)
+    var supported: Bool { self >= Self.minimum }
+    static let unsupportedMessage = "mSense requires OPNsense 25.1 or later."
+    /// OPNsense 25.7+ standardized API routes and ACL patterns to snake_case.
+    var usesSnakeCase: Bool { self >= Self(major: 25, minor: 7) }
+    /// FilterBaseController removed the savepoint API in 26.7.
+    var supportsSavepoint: Bool { supported && self < Self(major: 26, minor: 7) }
+    /// Kea leases endpoint moved from `kea/leases4/search` (25.1–25.7) to `kea/leases/search` (26.1+).
+    var usesUnifiedKeaLeases: Bool { self >= Self(major: 26, minor: 1) }
+}
+
+enum APIVersion: String, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+    case automatic = "Automatic"
+    case v26_7 = "26.7+ (snake_case)"
+    case v25_7 = "25.7 – 26.1 (snake_case)"
+    case legacy = "25.1 (camelCase)"
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.singleValueContainer()
+        let label = try box.decode(String.self)
+        // Preserve saved profiles when the oldest supported release changes.
+        if label == "24.7 – 25.1 (camelCase)" { self = .legacy }
+        else if let value = Self(rawValue: label) { self = value }
+        else { throw DecodingError.dataCorruptedError(in: box, debugDescription: "Unknown API version") }
+    }
+    var id: Self { self }
+
+    var prefersSnakeCase: Bool { self != .legacy }
+    var allowsFallback: Bool { self == .automatic }
+    var supportsSavepoint: Bool? {
+        switch self {
+        case .automatic: nil
+        case .v26_7: false
+        case .v25_7, .legacy: true
+        }
+    }
+    var usesUnifiedKeaLeases: Bool? {
+        switch self {
+        case .automatic: nil
+        case .v26_7: true
+        case .v25_7: nil
+        case .legacy: false
+        }
+    }
+    var hintVersion: OPNsenseVersion? {
+        switch self {
+        case .automatic: nil
+        case .v26_7: OPNsenseVersion(major: 26, minor: 7)
+        case .v25_7: OPNsenseVersion(major: 26, minor: 1)
+        case .legacy: OPNsenseVersion(major: 25, minor: 1)
+        }
+    }
+}
+
 struct Profile: Codable, Equatable, Identifiable {
     var address = "https://192.168.1.1"
     var key = ""
     var secret = ""
     var pin = ""
+    var apiVersion: APIVersion = .automatic
+    var readOnly = false
+
     /// Chosen by the person.
     var name: String?
     /// What the firewall calls itself. Kept so a list can name it without asking.
@@ -26,7 +104,7 @@ struct Profile: Codable, Equatable, Identifiable {
     }
     var title: String { [name, known].compactMap { $0 }.first { !$0.isEmpty } ?? id }
     /// Everything that matters for connecting. A new name doesn't make it another connection.
-    var login: [String] { [address, key, secret, pin] }
+    var login: [String] { [address, key, secret, pin, apiVersion.rawValue, String(readOnly)] }
 
     func origin() throws -> URL {
         guard let parts = URLComponents(string: address), parts.scheme == "https",
@@ -122,6 +200,20 @@ struct Profile: Codable, Equatable, Identifiable {
         guard [errSecSuccess, errSecItemNotFound].contains(result) else {
             throw Problem("Keychain could not remove this connection.")
         }
+    }
+}
+
+extension Profile {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        address = try c.decodeIfPresent(String.self, forKey: .address) ?? "https://192.168.1.1"
+        key = try c.decodeIfPresent(String.self, forKey: .key) ?? ""
+        secret = try c.decodeIfPresent(String.self, forKey: .secret) ?? ""
+        pin = try c.decodeIfPresent(String.self, forKey: .pin) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        known = try c.decodeIfPresent(String.self, forKey: .known)
+        readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
+        apiVersion = try c.decodeIfPresent(APIVersion.self, forKey: .apiVersion) ?? .automatic
     }
 }
 

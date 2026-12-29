@@ -55,4 +55,43 @@ extension HarborTests {
             }
         }
     }
+    func testMultipleOPNsenseAPIVersions() throws {
+        // Version parsing and capability flags
+        let v247 = try XCTUnwrap(OPNsenseVersion(parsing: "24.7.12"))
+        let v251 = try XCTUnwrap(OPNsenseVersion(parsing: "25.1.5"))
+        let v257 = try XCTUnwrap(OPNsenseVersion(parsing: "25.7"))
+        let v261 = try XCTUnwrap(OPNsenseVersion(parsing: "26.1.11_10"))
+        let v267 = try XCTUnwrap(OPNsenseVersion(parsing: "OPNsense 26.7.2-amd64, FreeBSD 14.3"))
+        let v2610 = try XCTUnwrap(OPNsenseVersion(parsing: "26.10"))
+        XCTAssertNil(OPNsenseVersion(parsing: ""))
+        XCTAssertNil(OPNsenseVersion(parsing: "unknown"))
+
+        XCTAssertFalse(v247.usesSnakeCase)
+        XCTAssertFalse(v251.usesSnakeCase)
+        XCTAssertTrue(v257.usesSnakeCase)
+        XCTAssertTrue(v261.usesSnakeCase)
+        XCTAssertTrue(v267.usesSnakeCase)
+        XCTAssertTrue(v2610.usesSnakeCase)
+
+        XCTAssertFalse(v247.supported)
+        XCTAssertTrue(v251.supported)
+        XCTAssertFalse(v247.supportsSavepoint)
+        let oldProfile = Data(#"{"apiVersion":"24.7 – 25.1 (camelCase)"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(Profile.self, from: oldProfile).apiVersion, .legacy)
+        XCTAssertTrue(v251.supportsSavepoint)
+        XCTAssertTrue(v257.supportsSavepoint)
+        XCTAssertTrue(v261.supportsSavepoint)
+        XCTAssertFalse(v267.supportsSavepoint)
+        XCTAssertFalse(v2610.supportsSavepoint)
+
+        XCTAssertFalse(v251.usesUnifiedKeaLeases)
+        XCTAssertFalse(v257.usesUnifiedKeaLeases)
+        XCTAssertTrue(v261.usesUnifiedKeaLeases)
+        XCTAssertTrue(v267.usesUnifiedKeaLeases)
+
+        // Backwards-compatible decoding of existing Keychain Profile JSON without apiVersion
+        let legacyJSON = Data(#"{"address":"https://10.0.0.1","key":"k","secret":"s","pin":"p"}"#.utf8)
+        let decoded = try JSONDecoder().decode(Profile.self, from: legacyJSON)
+        XCTAssertEqual(decoded.apiVersion, .automatic)
+    }
 }
