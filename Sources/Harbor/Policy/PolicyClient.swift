@@ -127,12 +127,12 @@ struct PolicyClient: Sendable {
             original: original, fields: fields)
     }
 
-    static func usesTimer(resource: Resource, version: String) -> Bool {
+    static func usesTimer(
+        resource: Resource, version: String, apiVersion: APIVersion = .automatic, detected: OPNsenseVersion? = nil
+    ) -> Bool {
         guard resource == .rule else { return false }
-        // FilterBaseController removed the savepoint API in 26.7.
-        return ["26.1", "25.7", "25.1", "24.7"].contains {
-            version == $0 || version.hasPrefix($0 + ".") || version.hasPrefix($0 + "_")
-        }
+        if let explicit = apiVersion.supportsSavepoint { return explicit }
+        return (OPNsenseVersion(parsing: version) ?? detected)?.supportsSavepoint ?? false
     }
 
     static func validRevision(_ revision: String) -> Bool {

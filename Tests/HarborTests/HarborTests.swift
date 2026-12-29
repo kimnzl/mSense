@@ -78,6 +78,26 @@ extension HarborTests {
             privileges: ["Services: Dnsmasq DNS/DHCP: Settings", "Services: DHCP: Kea(v4)"], write: false)
         XCTAssertTrue(combined.localizedDescription.contains("Services: Dnsmasq DNS/DHCP: Settings"))
         XCTAssertTrue(combined.localizedDescription.contains("Services: DHCP: Kea(v4)"))
+
+        let summary = Monitor.connectionFailure(
+            sections: SectionID.primary,
+            problems: Dictionary(
+                uniqueKeysWithValues: SectionID.primary.map {
+                    ($0, API.accessDenied(for: $0.path).localizedDescription)
+                }),
+            denied: SectionID.primary)
+        XCTAssertTrue(summary.hasPrefix("Access denied."))
+        XCTAssertTrue(summary.contains("Diagnostics: Netstat"))
+        XCTAssertTrue(summary.contains("Lobby: Dashboard"))
+        XCTAssertTrue(summary.contains("Firewall: Rules [new]"))
+
+        let summary267 = Monitor.connectionFailure(
+            sections: [.rules],
+            problems: [.rules: API.accessDenied(for: "firewall/filter/search_rule", version: .init(major: 26, minor: 7)).localizedDescription],
+            denied: [.rules, .overview],
+            version: .init(major: 26, minor: 7))
+        XCTAssertTrue(summary267.contains("Firewall: Rules"))
+        XCTAssertFalse(summary267.contains("Firewall: Rules [new]"))
     }
     func testUnavailableFeatureMessagesAreScopedToTheirEndpoints() {
         XCTAssertNotNil(API.unavailableFeature("firewall/d_nat/searchRule"))
@@ -168,6 +188,11 @@ extension HarborTests {
         XCTAssertEqual(
             legacyAPI.candidatePaths(for: "diagnostics/interface/get_interface_statistics").map(\.path),
             ["diagnostics/interface/getInterfaceStatistics"])
+
+        // Explicit APIVersion overrides savepoint behavior even when firmware is unreadable
+        XCTAssertFalse(PolicyClient.usesTimer(resource: .rule, version: "", apiVersion: .v26_7))
+        XCTAssertTrue(PolicyClient.usesTimer(resource: .rule, version: "", apiVersion: .v25_7))
+        XCTAssertTrue(PolicyClient.usesTimer(resource: .rule, version: "", apiVersion: .legacy))
 
         // Backwards-compatible decoding of existing Keychain Profile JSON without apiVersion
         let legacyJSON = Data(#"{"address":"https://10.0.0.1","key":"k","secret":"s","pin":"p"}"#.utf8)

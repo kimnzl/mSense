@@ -55,8 +55,7 @@ struct ConnectionSheet: View {
     /// The form is for a firewall that isn't connected yet.
     private var blank: Bool { adding || !model.live }
     var changed: Bool {
-        blank || model.profile.key != draft.key || model.profile.secret != draft.secret
-            || model.profile.address != draft.address || model.profile.pin != draft.pin
+        blank || model.profile.login != draft.login
     }
     var importButton: some View {
         Button("Import key", systemImage: "key") { importing = true }.buttonStyle(Quiet())
@@ -123,6 +122,14 @@ struct ConnectionSheet: View {
                         GridRow {
                             Text("API secret").fontWeight(.medium)
                             SecureField("Secret", text: $draft.secret).technical().inputStyle()
+                        }
+                        GridRow {
+                            Text("API version").fontWeight(.medium)
+                            Picker("API version", selection: $draft.apiVersion) {
+                                ForEach(APIVersion.allCases) { version in
+                                    Text(version.rawValue).tag(version)
+                                }
+                            }.labelsHidden()
                         }
                     }
                     if !info.isEmpty { Text(info).smallText() }

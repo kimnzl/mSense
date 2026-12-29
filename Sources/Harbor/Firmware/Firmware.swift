@@ -48,9 +48,12 @@ extension Monitor {
             info = info ?? FirmwareInfo()
             info!.version = version
         }
-        guard live, owner.id == profile.id, let info else { return }
+        guard live, owner.login == profile.login, let info else { return }
         if update != info { update = info }
         if !info.version.isEmpty && firmware != info.version { firmware = info.version }
+        if let parsed = OPNsenseVersion(parsing: info.version) {
+            APICompatibilityCache.shared.setVersion(parsed, for: owner.address)
+        }
         if run == nil { await rejoin() }
     }
     /// Asks the firewall to look for updates, then reads the result.

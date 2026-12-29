@@ -1,5 +1,12 @@
 # Changelog
 
+## 29 December 2026
+
+### Changed
+
+- mSense supports OPNsense 25.1 and later and adapts API routes and DHCP lease lookups to the release. On 25.1 and 25.7, use the console for port forwards and individual DNS blocklists.
+- **OPNsense 26.7 applies rule changes immediately after confirmation.** There is no timed rollback or Keep changes button on this release. Make sure you have another way to reach the firewall before applying rules.
+
 ## 1.2.0 - 28 December 2026
 
 ### Added

@@ -21,10 +21,7 @@ struct Editor: View {
     @State private var expirationChecked = false
     @State private var seconds = 60
     @State private var rulePage = 0
-    var timed: Bool {
-        !model.live && request.resource == .rule
-            || PolicyClient.usesTimer(resource: request.resource, version: model.firmware)
-    }
+    var timed: Bool { model.usesTimer(for: request.resource) }
     private var live: Bool {
         #if DEBUG && os(iOS)
             model.live || Shots.posing

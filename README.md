@@ -77,7 +77,7 @@ All of them show the built-in sample data.
 | --- | --- |
 | Mac | macOS 26 or later. Apple silicon or Intel. Tested on Apple silicon. |
 | iPhone and iPad | iOS 26 or iPadOS 26 or later. You need a Mac with Xcode 27.1 or later to install the app. |
-| Firewall | OPNsense 26.1 is recommended. Other releases may lack some features, such as the timed undo. |
+| Firewall | OPNsense 26.1 is recommended. The minimum supported release is 25.1. Feature availability varies by release. See the [compatibility notes and local test lab](Tests/Lab/README.md). |
 
 ## Install on a Mac
 
@@ -211,7 +211,9 @@ Choose **Add** in **Settings**, or **Firewall → Add Firewall…** in the Mac's
 > [!WARNING]
 > A wrong rule can lock you out of your firewall or expose your network. Back up the configuration under **System → Configuration → Backups** first, and make sure you can still reach the firewall another way, such as its console.
 
-- **Rules** are sent with a safety timer on OPNsense 26.1 and other compatible releases. The firewall returns to the previous rules after about 60 seconds unless you choose **Keep changes**. The timer runs on the firewall, so it works even if you lose the connection.
+**OPNsense 26.7 applies firewall rule changes immediately after you confirm.** OPNsense [removed the firewall-side rollback timer](Tests/Lab/README.md#why-267-has-no-timed-rollback). **Keep changes** cancels that timer, so it is unavailable on 26.7 too. If a rule cuts off your connection, waiting won’t restore access. Verify that you can reach the firewall through a separate console before applying the change.
+
+- **Timed rollback** was verified on 25.1, 25.7 and 26.1.6. The firewall restores the previous rules after about 60 seconds unless you choose **Keep changes**. The timer runs on the firewall even if mSense loses its connection.
 - **Your first rule:** save it switched off, then switch it on. The timer needs an earlier version to go back to.
 - **NAT, aliases, DNS and services** have no timed undo. You confirm them directly.
 - Undoing also reverts other rule changes made since the timer started, so avoid editing in two places at once.
@@ -291,7 +293,7 @@ The card shows a check mark, and the change is on its page and in **Change Histo
 
 ### Good to know
 
-- **Blocking ads** uses OPNsense's own DNS blocklists and needs OPNsense 25.7 or newer. It works for devices that use the firewall for DNS. If a website stops working, open the blocklist under **DNS Blocklists** and add the site to **Never block**.
+- **Blocking ads** uses OPNsense's individual DNS blocklist API. We verified it on 26.1.6 and 26.7. On 25.1 and 25.7 use the Unbound page in the console. It works for devices that use the firewall for DNS. If a website stops working, open the blocklist under **DNS Blocklists** and add the site to **Never block**.
 - **Download totals** need **Reporting → NetFlow** switched on in OPNsense, and count from that moment. They cover the whole network, not single devices.
 - **It can't do everything.** For settings it can't change, such as updates, the answer has a button that opens the right page.
 

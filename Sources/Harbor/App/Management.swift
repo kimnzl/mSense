@@ -79,25 +79,7 @@ struct SystemView: View {
         VStack(alignment: .leading, spacing: 16) {
             Appliance(full: true).panel()
             UpdateBanner()
-            if Touch.on { lines } else { VStack(alignment: .leading, spacing: 14) {
-                Text("System information").titleFont()
-                ForEach(["datetime", "boottime", "loadavg", "versions", "arc_frmt"], id: \.self) { key in
-                    if let value = item[key] {
-                        Divider()
-                        LabeledContent(
-                            [
-                                "datetime": "Local time", "boottime": "Last boot", "loadavg": "Load averages",
-                                "versions": "Software", "arc_frmt": "ZFS ARC",
-                            ][key] ?? key, value: value
-                        ).textSelection(.enabled)
-                    }
-                }
-                Divider()
-                LabeledContent(
-                    "Rule confirmation",
-                    value: PolicyClient.usesTimer(resource: .rule, version: model.firmware)
-                        ? "60-second rollback" : "Manual review")
-            }.panel() }
+            lines
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: narrow ? 2 : 4), spacing: 10) {
                 Button("Updates", systemImage: "shippingbox") { ui.sheet = .firmware }.buttonStyle(Quiet())
                 Button("Backups", systemImage: "externaldrive") { ui.console("/diag_backup.php") }.buttonStyle(Quiet())
@@ -114,7 +96,8 @@ struct SystemView: View {
             ("ZFS ARC", item.firstValue("arc_frmt")),
             (
                 "Rule confirmation",
-                PolicyClient.usesTimer(resource: .rule, version: model.firmware) ? "60-second rollback" : "Manual review"
+                model.usesTimer(for: .rule)
+                    ? "60-second rollback" : "Manual review"
             ),
         ].filter { !$0.1.isEmpty }
         return VStack(spacing: 0) {

@@ -35,6 +35,23 @@ import XCTest
         let plain = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         XCTAssertEqual(plain?["address"] as? String, "https://a.test")
     }
+    func testRollbackWithOnlySystemVersion() {
+        let model = Monitor()
+        model.live = true
+        model.profile = firewall(3)
+        model.firmware = ""
+        let cache = APICompatibilityCache.shared
+        defer { cache.reset(for: model.address) }
+        cache.setVersion(OPNsenseVersion(major: 26, minor: 1), for: model.address)
+        XCTAssertTrue(model.usesTimer(for: .rule))
+        XCTAssertFalse(model.usesTimer(for: .forward))
+        model.profile.apiVersion = .v26_7
+        XCTAssertFalse(model.usesTimer(for: .rule))
+        model.profile.apiVersion = .automatic
+        model.firmware = "26.7.1"
+        XCTAssertFalse(model.usesTimer(for: .rule))
+    }
+
     func testSwitching() async {
         let model = await monitor([firewall(1, "Home"), firewall(2, "Office")])
         XCTAssertEqual(model.firewalls.map(\.title), ["Home", "Office"])
