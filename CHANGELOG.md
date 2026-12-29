@@ -2,6 +2,10 @@
 
 ## 29 December 2026
 
+### Added
+
+- A [local Docker lab](Tests/Lab/README.md) supports opt-in API and traffic tests across four OPNsense releases.
+
 ### Changed
 
 - mSense supports OPNsense 25.1 and later and adapts API routes and DHCP lease lookups to the release. On 25.1 and 25.7, use the console for port forwards and individual DNS blocklists.

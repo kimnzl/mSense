@@ -450,7 +450,9 @@ open -n mSense.app --args --demo    # demo mode, ignores the saved connection
 
 For iPhone and iPad, choose a simulator in Xcode and press **⌘U**.
 
-The tests use made-up records and an OPNsense simulator in memory. The Swift package keeps its original internal name, Harbor.
+The default tests use made-up records and an OPNsense simulator in memory. The Swift package keeps its original internal name, Harbor.
+
+Use the [Docker lab guide](Tests/Lab/README.md) to boot an isolated OPNsense VM, run authenticated API tests and validate firewall changes with traffic between two Linux clients. The guide explains how to [use existing ISOs or extract verified archives](Tests/Lab/README.md#choose-installer-media). It also covers [checking the matching release tags](Tests/Lab/README.md#check-the-opnsense-api-source) in the [OPNsense API source repository](https://github.com/opnsense/core.git).
 
 | Folder | Contents |
 | --- | --- |

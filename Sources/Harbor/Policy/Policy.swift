@@ -307,6 +307,13 @@ enum Intent: String, Sendable, Codable {
     case remove = "Delete"
     case log = "Change logging"
     var creating: Bool { self == .add || self == .duplicate }
+    var requestedEnabled: Bool? {
+        switch self {
+        case .enable: true
+        case .disable: false
+        default: nil
+        }
+    }
     var direct: Bool { [.enable, .disable, .remove, .log].contains(self) }
 }
 

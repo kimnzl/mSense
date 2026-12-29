@@ -135,9 +135,40 @@ Tests/Lab/scripts/fields.py 26.1.6 26.7 --form forward
 
 Raw JSON stays in the ignored `Tests/Lab/lab/<version>/` directory. A successful download replaces the matching snapshot. The comparison runs offline and prints tab-separated defaults and selected options. Omit `--form` to compare all available forms. A missing snapshot is shown as `(no form)`, while `(absent)` means an individual field is missing from a saved form.
 
+### Run the Swift tests
+
+Start with one guest. Run these commands from the repository root. Without `MSENSE_LAB`, Swift skips the lab suite. Without `MSENSE_CASES`, it checks authenticated reads and available edit forms.
+
+```sh
+MSENSE_LAB=26.7 swift test --filter LabTests
+```
+
+**The next commands write and apply configuration.** Use a clean lab because a reload can apply other pending edits. Do not run two write suites on the same appliance at once. Start with a single case to isolate a failure. For example, validate the port forward before running the broader suite.
+
+```sh
+MSENSE_LAB=26.7 MSENSE_CASES=forward swift test --filter LabTests
+MSENSE_LAB=26.7 MSENSE_CASES=rule,alias,host,blocklist,forward,outbound,vpn swift test --filter LabTests
+MSENSE_LAB=25.1,25.7,26.1.6 MSENSE_CASES=rule,timer,keep swift test --filter LabTests
+```
+
+Comma-separated releases run in parallel. Start and provision every selected guest first, or substitute a single release. Check the `LAB` lines for the authenticated version, each action and the traffic results. A skipped API does not count as a successful write.
+
+| Case | What to look for |
+| --- | --- |
+| `rule` | LAN traffic succeeds before the block, stops when enabled and resumes when disabled or deleted. |
+| `forward` | WAN requests time out before creation, reach `msense-lan` when enabled and time out again after disabling or deleting. |
+| `rule,timer` | The block expires on the firewall. The saved rule disappears and LAN traffic resumes. |
+| `keep` | A confirmed disabled rule remains after the rollback deadline, then the suite removes it. |
+| `alias,host,blocklist,outbound` | The app creates, edits, toggles and deletes test records and checks saved values. |
+| `vpn` | The app creates a disabled WireGuard tunnel and peer, verifies their edits and removes them. |
+
+Use `timer` and `keep` only on the three releases with rollback support. The suite skips `forward` and `blocklist` writes on the two 25.x releases. For a manual check, connect mSense to the guest’s loopback URL, repeat the change on a disposable record and compare **Change History → Details**, the guest’s saved configuration and a fresh traffic probe.
+
 ### Why 26.7 has no timed rollback
 
 OPNsense [removed savepoints and rollback actions in #10411](https://github.com/opnsense/core/pull/10411), including the scripts that scheduled and cancelled the firewall-side timer. [#10440 restored Apply](https://github.com/opnsense/core/pull/10440) without a rollback revision. **Keep changes** previously called `cancelRollback` to cancel a pending restore. Granting additional API privileges cannot bring these actions back.
+
+On 26.7, use `MSENSE_LAB=26.7 MSENSE_CASES=rule swift test --filter LabTests` to validate immediate changes and traffic. The suite rejects `timer` and `keep` for this release. In mSense, verify that review requires confirmation for immediate apply and offers no **Keep changes** countdown. A timer on the Mac could not reliably undo a rule that blocks the Mac’s connection to the firewall.
 
 ## Finish a run
 
