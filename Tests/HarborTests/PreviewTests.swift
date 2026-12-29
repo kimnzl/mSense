@@ -68,7 +68,17 @@ import XCTest
         try draw(
             Editor(request: EditRequest(intent: .disable, row: Demo.rules[0]), change: toggle, reviewing: true)
                 .environment(m).environment(ui), "review", 730, 730, dark: true)
+        let forward = try XCTUnwrap(m.rows[.nat]?.first)
+        let linked = EditRequest(resource: .forward, intent: .enable, row: forward)
+        let pair = try await m.prepare(linked)
+        try draw(Editor(request: linked, change: pair, reviewing: true).environment(m).environment(ui),
+                 "pair-review", 730, 730, dark: true)
         ui.go(.rules)
+        let linkedRule = try XCTUnwrap(m.rules(for: "Custom").first { m.linkedForward($0) != nil })
+        try draw(VStack {
+            PolicyRow(row: Demo.rules[0])
+            PolicyRow(row: linkedRule)
+        }.environment(m).environment(ui), "linked-switches", 840, 170, dark: true)
         try draw(page, "rules", 1210, 790, dark: true)
         try draw(page, "compact", 990, 640)
         try draw(

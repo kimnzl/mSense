@@ -6,6 +6,7 @@ struct Review: View {
     let timed: Bool
     @Binding var confirmed: Bool
     @Environment(\.narrow) private var narrow
+    @Binding var pairConfirmed: Bool
     private func value(_ key: String, in row: Row) -> String {
         if change.resource == .forward && key == "disabled" {
             return row.isEnabled ? "Enabled" : "Disabled"
@@ -32,6 +33,19 @@ struct Review: View {
                     }
                 }
                 if change.resource == .rule { RuleSentence(change: change) }
+                if let warning = change.linkedWarning {
+                    Notice(message: warning, icon: "exclamationmark.triangle.fill", tint: .amber)
+                    ForwardDetails(row: change.fields["pass"] == "rule" ? change.fields : change.original)
+                    if model.live, change.fields["pass"] == "rule", change.fields.isEnabled, change.intent != .remove,
+                        let version = OPNsenseVersion(parsing: model.firmware), version.major == 26, version.minor == 1,
+                        change.fields.firstValue("local-port").isEmpty || change.fields.firstValue("destination.port").contains("-") {
+                        Notice(message: "Early 26.1 releases can omit or miscalculate the generated rule’s port restriction. Verify the target port and check the active rule in Run order.", tint: .amber)
+                    }
+                    Toggle("I understand this affects both the port forward and the firewall rule.", isOn: $pairConfirmed)
+                        .font(.ui(13, .medium)).foregroundStyle(Color.amber)
+                } else if change.resource == .forward && change.fields["pass"] == "pass" && change.fields.isEnabled && change.intent != .remove {
+                    Notice(message: "Pass allows matching traffic directly through the port forward without a separate filter rule.", tint: .amber)
+                }
                 if timed {
                     Notice(
                         message:

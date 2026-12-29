@@ -70,6 +70,10 @@ struct PolicyClient: Sendable {
         }
         let id = intent == .add ? nil : request.row["uuid"]
         let existing = try await read(kind, uuid: id)
+        if kind == .forward, request.intent.requestedEnabled != nil, request.row["pass"] == "rule",
+            existing.values["pass"] != "rule" {
+            throw Problem("The linked firewall rule changed. Refresh Port Forwards before trying again.")
+        }
         var schema = existing
         if intent == .duplicate { schema = try await read(kind) }
         if kind == .rule && !intent.direct {
@@ -307,7 +311,9 @@ struct PolicyClient: Sendable {
     }
 
     /// Server transaction. No mutation is retried and no fallback silently drops a savepoint.
-    func commit(_ change: Change, timed: Bool, lockoutConfirmed: Bool = false) async throws -> Receipt {
+    func commit(_ change: Change, timed: Bool, lockoutConfirmed: Bool = false,
+                pairConfirmed: Bool = false) async throws -> Receipt {
+        if let warning = change.linkedWarning, !pairConfirmed { throw Problem(warning) }
         if let rule = change.protectedLANRule, !lockoutConfirmed { throw Problem(rule.warning) }
         if let issue = change.errors().first { throw Problem(issue) }
         if let id = change.uuid {

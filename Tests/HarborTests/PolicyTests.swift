@@ -648,3 +648,84 @@ extension PolicyTests {
         XCTAssertTrue(monitor.customRules.filter { $0.origin == .legacy }.allSatisfy { !Resource.rule.editable($0) })
     }
 }
+
+extension PolicyTests {
+    @MainActor func testForwardPairFollowsOwnerAndStaysVisibleWhenDisabled() async throws {
+        let model = Monitor()
+        let row = try XCTUnwrap(model.rules(for: "Custom").first { model.linkedForward($0) != nil })
+        XCTAssertFalse(row.isEnabled)
+        XCTAssertTrue(RuleTools.matches(row, group: "Disabled"))
+        XCTAssertTrue(RuleTools.matches(row, group: "Custom"))
+        XCTAssertFalse(Resource.rule.editable(row))
+        let forward = try XCTUnwrap(model.linkedForward(row))
+        let change = try await model.prepare(EditRequest(resource: .forward, intent: .enable, row: forward))
+        XCTAssertNotNil(change.linkedWarning)
+        model.simulate(change)
+        let enabled = try XCTUnwrap(model.rules(for: "Custom").first { $0["uuid"] == row["uuid"] })
+        XCTAssertTrue(enabled.isEnabled)
+        XCTAssertEqual(model.linkedForward(enabled)?.isEnabled, true)
+        model.rows[.nat] = []
+        XCTAssertNil(model.linkedForward(enabled))
+    }
+
+    func testRegisterRulePairRequiresConfirmationAndOnlyWritesTheOwner() async throws {
+        let id = Demo.uuid(105)
+        for disabled in ["0", "1"] {
+            let row = ["uuid": id, "disabled": disabled, "pass": "rule", "interface": "wan",
+                       "destination.port": "8222", "target": "(self)", "local-port": "22"]
+            let fake = ResourceDouble(kind: .forward, record: row)
+            let client = PolicyClient { try await fake.process($0, $1) }
+            let request = EditRequest(resource: .forward, intent: row.isEnabled ? .disable : .enable, row: row)
+            let change = try await client.prepare(request)
+            do {
+                _ = try await client.commit(change, timed: false)
+                XCTFail("Unexpected linked write")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("linked firewall rule"))
+            }
+            let before = await fake.calls
+            XCTAssertTrue(before.allSatisfy { $0.contains("/getRule/") })
+            _ = try await client.commit(change, timed: false, pairConfirmed: true)
+            let calls = await fake.calls
+            XCTAssertEqual(calls.filter { !$0.contains("/getRule/") },
+                           ["firewall/d_nat/toggleRule/" + id + (row.isEnabled ? "/1" : "/0"), "firewall/d_nat/apply"])
+        }
+    }
+
+    func testLinkRemovedBeforeReviewPreventsWrite() async throws {
+        var row = ["uuid": Demo.uuid(105), "disabled": "1", "pass": "rule"]
+        let request = EditRequest(resource: .forward, intent: .enable, row: row)
+        row["pass"] = "pass"
+        let fake = ResourceDouble(kind: .forward, record: row)
+        let client = PolicyClient { try await fake.process($0, $1) }
+        do {
+            _ = try await client.prepare(request)
+            XCTFail("Opened a stale pair")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("linked firewall rule changed")) }
+        let calls = await fake.calls
+        XCTAssertEqual(calls.count, 1)
+    }
+
+    func testForwardPairNeverInfersManualOrAmbiguousLinks() throws {
+        var owner = ["uuid": Demo.uuid(105), "pass": "rule", "disabled": "0", "interface": "wan",
+                     "destination.port": "4000-4010", "target": "192.0.2.10", "local-port": "5000", "descr": "Demo"]
+        let link = try XCTUnwrap(ForwardLink(owner))
+        XCTAssertEqual(link.rule["destination_port"], "5000-5010")
+        var active = link.rule
+        active["uuid"] = "automatic"
+        active["sort_order"] = "500000.1000030"
+        XCTAssertTrue(link.matches(active))
+        XCTAssertEqual(ForwardLink.list([active], forwards: [owner], activeOnly: false).count, 1)
+        var manual = active
+        manual["is_automatic"] = "0"
+        manual["uuid"] = Demo.uuid(106)
+        XCTAssertFalse(link.matches(manual))
+        var other = owner
+        other["uuid"] = Demo.uuid(107)
+        XCTAssertEqual(ForwardLink.list([active], forwards: [owner, other], activeOnly: true), [active])
+        owner["pass"] = "pass"
+        XCTAssertNil(ForwardLink(owner))
+        owner["pass"] = ""
+        XCTAssertNil(ForwardLink(owner))
+    }
+}

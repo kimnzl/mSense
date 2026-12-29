@@ -114,7 +114,7 @@ enum Demo {
         .nat: [
             [
                 "uuid": uuid(105), "descr": "Local web server", "interface": "wan", "target": "192.168.1.25",
-                "destination.port": "443", "destination.network": "wanip", "disabled": "1", "protocol": "TCP",
+                "destination.port": "443", "destination.network": "wanip", "disabled": "1", "protocol": "TCP", "pass": "rule",
             ]
         ],
         .outbound: [
@@ -200,8 +200,9 @@ enum Demo {
         case .forward:
             schema.values = [
                 "disabled": "0", "descr": "", "interface": "wan", "target": "", "destination.port": "",
-                "destination.network": "wanip", "protocol": "TCP", "local-port": "", "log": "0",
+                "destination.network": "wanip", "protocol": "TCP", "local-port": "", "log": "0", "pass": "",
             ]
+            schema.options["pass"] = [Choice("", "Manual"), Choice("rule", "Register rule"), Choice("pass", "Pass")]
         case .outbound:
             schema.values = [
                 "enabled": "1", "description": "", "source_net": "", "interface": "wan", "target": "wanip",

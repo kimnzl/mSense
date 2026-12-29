@@ -39,13 +39,26 @@ struct InspectorPanel: View {
                     }
                 }
                 }
-                if section == .rules && row.origin != .managed {
+                if section == .rules, let owner = model.linkedForward(row) {
+                    ForwardDetails(row: owner)
+                    HStack {
+                        Text(owner.isEnabled ? "Both enabled" : "Both disabled")
+                        ForwardToggle(row: owner)
+                    }
+                } else if section == .nat && row["pass"] == "rule" {
+                    ForwardDetails(row: row)
+                } else if section == .rules && row.origin != .managed {
                     if row.origin == .legacy || row.origin == .linked {
                         Notice(
                             message: row.origin == .linked
-                                ? "This rule has a NAT reference. Check the saved configuration for a matching forward before migration."
+                                ? "This legacy rule has a NAT reference. Enabling its port forward may also allow traffic through this rule. Verify both entries in the OPNsense console before changing either."
                                 : "This is an original filter rule. Review migration to enable native editing for the complete set."
                         )
+                        if row.origin == .linked, let version = OPNsenseVersion(parsing: model.firmware), version.major == 25 {
+                            Button("View legacy port forwards", systemImage: "link") {
+                                ui.console("/firewall_nat.php")
+                            }.buttonStyle(Quiet())
+                        }
                         Button("Review migration", systemImage: "arrow.left.arrow.right.square") {
                             ui.reviewMigration(row)
                         }.buttonStyle(Primary()).wideOnPhone().environment(\.tall, true)

@@ -194,6 +194,8 @@ import Foundation
         - Never propose changes to “\(DefaultLANRule.ipv4.rawValue)” or “\(DefaultLANRule.ipv6.rawValue)”. \
         If asked, explain that changing them could lock the person out of the firewall and requires manual \
         confirmation in Firewall Rules. You may explain what these rules do.
+        - A forward with pass=rule owns a linked firewall rule. Explain the effect on both and propose only \
+        the forward change. Never infer a link from matching names or ports. pass=pass allows traffic inline.
         - kind start, stop or restart with target service.
         - kind open with target page takes the person somewhere. id is a page name: Overview, Interfaces, Gateways, \
         Devices, Firewall Rules, Aliases, Port Forwards, Outbound NAT, Live Log, Speed Limits, DHCP Leases, DNS Overrides, DNS Blocklists, \

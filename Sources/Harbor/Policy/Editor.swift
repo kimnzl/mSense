@@ -13,6 +13,7 @@ struct Editor: View {
     @State private var started: Date?
     @State private var currentID = ""
     @State private var confirmed = false
+    @State private var pairConfirmed = false
     @State private var lockoutConfirmed = false
     @State private var uncertain = false
     @State private var staged = false
@@ -107,7 +108,7 @@ struct Editor: View {
                 if isPending {
                     pending(binding.wrappedValue)
                 } else if reviewing {
-                    Review(change: binding.wrappedValue, timed: timed, confirmed: $confirmed)
+                    Review(change: binding.wrappedValue, timed: timed, confirmed: $confirmed, pairConfirmed: $pairConfirmed)
                 } else {
                     FieldsView(change: binding, page: $rulePage)
                 }
@@ -162,12 +163,14 @@ struct Editor: View {
                                 reviewing = false
                                 error = ""
                                 confirmed = false
+                                pairConfirmed = false
                             }.buttonStyle(Quiet())
                         }
                         Button(live ? (timed ? "Apply with rollback" : "Save and apply") : "Apply in demo") {
                             Task { await apply() }
                         }.buttonStyle(Primary(danger: request.intent == .remove))
-                            .disabled(model.writing || model.editRestriction(request.resource) != nil || (model.live && !timed && !confirmed))
+                            .disabled(model.writing || model.editRestriction(request.resource) != nil || (model.live && !timed && !confirmed)
+                                || (change?.linkedWarning != nil && !pairConfirmed))
                     } else {
                         Button("Review changes", systemImage: "arrow.right") {
                             let issues = change?.errors() ?? []
@@ -264,6 +267,7 @@ struct Editor: View {
     }
     func apply() async {
         guard let change, !busy, !model.writing, !isPending,
+            change.linkedWarning == nil || pairConfirmed,
             change.protectedLANRule == nil || lockoutConfirmed else { return }
         if let reason = model.editRestriction(change.resource) {
             error = reason
@@ -298,7 +302,7 @@ struct Editor: View {
         defer { api.session.invalidateAndCancel() }
         do {
             let receipt = try await PolicyClient(api: api).commit(
-                change, timed: timed, lockoutConfirmed: lockoutConfirmed)
+                change, timed: timed, lockoutConfirmed: lockoutConfirmed, pairConfirmed: pairConfirmed)
             currentID = receipt.uuid
             if let id = receipt.revision {
                 revision = id
@@ -407,14 +411,15 @@ struct Editor: View {
         if !restored { model.completed.insert(request.id) }
         let summary = change.displayKeys.map { FormSchema.title($0) + " → " + (change.fields[$0] ?? "") }.joined(
             separator: " · ")
+        let detail = change.linkedWarning.map { title + " · Linked firewall rule\n" + $0 } ?? title
         model.report(
-            outcome + " · " + change.title, title + (summary.isEmpty ? "" : "\n" + summary),
+            outcome + " · " + change.title, detail + (summary.isEmpty ? "" : "\n" + summary),
             ai: request.proposed != nil, stage: model.live ? outcome : "Simulation · " + outcome)
         ui.sheet = nil
-        ui.go(change.resource.section)
+        ui.go(change.linkedWarning != nil && ui.section == .rules ? .rules : change.resource.section)
         if model.live {
             while model.busy && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(120)) }
-            await model.refresh(only: [change.resource.section])
+            await model.refresh(only: change.linkedWarning == nil ? [change.resource.section] : [.nat, .rules])
         }
     }
 }

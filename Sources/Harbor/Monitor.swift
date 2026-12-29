@@ -127,7 +127,10 @@ struct Sample: Identifiable {
     }
     var customRules: [Row] { inventory.filter { $0.origin != .automatic } }
     func rules(for filter: String) -> [Row] {
-        filter == "All" || filter == "Automatic" ? rows[.rules] ?? [] : inventory
+        let active = filter == "All" || filter == "Automatic"
+        let list = active ? rows[.rules] ?? [] : inventory
+        guard !pageBlocked(.nat), !pageBlocked(.rules) else { return list }
+        return ForwardLink.list(list, forwards: rows[.nat] ?? [], activeOnly: active)
     }
     var samples = Demo.samples()
     var selected = "igb0"
@@ -519,9 +522,12 @@ struct Sample: Identifiable {
             await connect(draft, adding: adding)
             return
         }
-        let sections =
+        var sections =
             only
             ?? (SectionID.primary + (requested.hasAPI && !SectionID.primary.contains(requested) ? [requested] : []))
+        if only == nil && requested == .rules && !pageBlocked(.nat) && !sections.contains(.nat) {
+            sections.append(.nat)
+        }
         if firmware.isEmpty { Task { await readUpdate() } }
         guard let failures = await pull(sections) else { return }
         if failures.count == sections.count && (only == nil || (sections.contains(.overview) && rows.isEmpty)) {
@@ -719,7 +725,9 @@ struct Sample: Identifiable {
         guard pending[section, default: 0] == 0 || section == .rules,
             section == .rules || (lastRead[section].map({ Date().timeIntervalSince($0) > 5 }) ?? true)
         else { return }
-        _ = await pull([section])
+        let needsForwards = section == .rules && !pageBlocked(.nat) && pending[.nat, default: 0] == 0
+            && (lastRead[.nat].map { Date().timeIntervalSince($0) > 5 } ?? true)
+        _ = await pull(needsForwards ? [.rules, .nat] : [section])
     }
     /// Reads pages the assistant needs that were not opened lately.
     func gather(_ sections: [SectionID]) async {

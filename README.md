@@ -324,6 +324,7 @@ AI makes mistakes. Read each suggestion before you apply it, above all one that 
 - Changing **Default allow LAN to any rule** or **Default allow LAN IPv6 to any rule** could lock you out of your firewall. mSense asks you to acknowledge that risk before editing either rule. Ask AI can explain these rules but cannot change them.
 - A new rule starts switched off. Pick a template or fill in the fields, then choose **Review changes**. A port range uses a dash, such as `8000-8100`.
 - Lower sequence numbers run first within a priority group. **Run order** shows OPNsense's own list, including automatic rules.
+- **Linked port forwards** use the OPNsense **Register rule** option. On 26.1 and 26.7, use the switch in either **My rules** or **Port Forwards**. Review the traffic and confirm both effects. mSense changes the forward once and OPNsense generates or withdraws its firewall rule. Disabled pairs remain visible in **My rules**. **Pass** permits traffic inline. **Manual** keeps the two records independent. On 25.x use the OPNsense console for legacy associations.
 - **Legacy** rules open in OPNsense's original editor inside the app. **Copy to native draft** makes a switched-off copy for you to check. The original stays in place.
 
 ### Speed limits
