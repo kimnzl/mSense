@@ -409,7 +409,7 @@ extension Monitor {
             case .resume: "Speed limit resumed"
             case .remove: "Speed limit deleted"
             }
-        try await change(title, details, reread: readLimits) {
+        try await change(title, details, ai: request.proposed != nil, reread: readLimits) {
             try simulate(request, name: name, interface: interface)
         } work: { api in
             let client = ShaperClient(api: api)

@@ -291,6 +291,8 @@ An answer can come with cards, one for each change. Press **Review** on a card t
 
 The card shows a check mark, and the change is on its page and in **Change History**.
 
+To troubleshoot a suggestion, open **Change History** and look for the **AI** badge. Expand **Details** to see which step failed and why. **Unconfirmed** means the firewall may have received the change. Check its current state before retrying. mSense saves the latest 200 entries per firewall on this device, with a separate history for the demo. Use **Copy details** to save a record and review it for private network information before sharing.
+
 <img src="Previews/AskAIDone.png" width="420" alt="The applied suggestion marked as done">
 
 ### Good to know

@@ -211,6 +211,7 @@ struct ServiceSheet: View {
     @Environment(Workspace.self) var ui
     let service: Row
     let action: ServiceAction
+    let ai: Bool
     @State private var message = ""
     @State private var busy = false
     var title: String { action.rawValue.capitalized + " " + service.firstValue("description", "name") }
@@ -248,6 +249,8 @@ struct ServiceSheet: View {
             busy = false
             model.writing = false
         }
+        var stage = "Check service status"
+        var commandAttempted = false
         do {
             if model.live {
                 let api = API(model.profile)
@@ -256,7 +259,11 @@ struct ServiceSheet: View {
                 guard let current = items.first(where: { $0["id"] == service["id"] }),
                     current["running"] == service["running"]
                 else { throw Problem("Service status changed. Refresh the list.") }
-                try await PolicyClient(api: api).checked(action.path(current))
+                let path = try action.path(current)
+                stage = "Send service command"
+                commandAttempted = true
+                try await PolicyClient(api: api).checked(path)
+                stage = "Verify service status"
                 try await Task.sleep(for: .seconds(1))
                 let rows = try await api.fetch(.services)
                 model.rows[.services] = rows
@@ -267,10 +274,17 @@ struct ServiceSheet: View {
                 }
             } else if let i = model.rows[.services]?.firstIndex(where: { $0["id"] == service["id"] }) {
                 model.rows[.services]?[i]["running"] = action == .stop ? "0" : "1"
+            } else {
+                throw Problem("Service no longer available. Refresh the list.")
             }
             let done = action == .stop ? "Stopped " : action == .start ? "Started " : "Restarted "
-            model.report(done + service.firstValue("description", "name"), model.address)
+            model.report(done + service.firstValue("description", "name"), model.address, ai: ai,
+                stage: model.live ? "Service status verified" : "Simulated service change")
             ui.sheet = nil
-        } catch { message = error.localizedDescription }
+        } catch {
+            if (error as? Problem)?.readOnly == true { model.enforceReadOnly() }
+            message = error.localizedDescription
+            model.logFailure(title, stage: stage, reason: message, ai: ai, unconfirmed: commandAttempted)
+        }
     }
 }

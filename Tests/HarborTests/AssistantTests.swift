@@ -292,21 +292,51 @@ import XCTest
         XCTAssertThrowsError(try Usage.parse(Data("{}".utf8)))
     }
 
+    func testActionDiagnostics() async throws {
+        let assistant = Assistant()
+        let model = Monitor()
+        let response = try reply([action("restart", "service", id: "missing")])
+        assistant.answer = { _, _ in response }
+        assistant.send("Private question", provider: .claude, model: model, page: "Services")
+        try await finish(assistant)
+        let rejected = try XCTUnwrap(model.history.first)
+        XCTAssertTrue(rejected.ai)
+        XCTAssertEqual(rejected.status, "Failed")
+        XCTAssertEqual(rejected.details, assistant.messages.last?.left.first)
+        XCTAssertTrue(rejected.diagnostic.contains("Restart service"))
+        XCTAssertFalse(rejected.diagnostic.contains("Private question"))
+
+        assistant.answer = { _, _ in "{broken" }
+        assistant.send("Again", provider: .claude, model: model, page: "Services")
+        try await finish(assistant)
+        XCTAssertEqual(model.history.first?.stage, "Read AI response")
+        XCTAssertEqual(model.history.count, 2)
+
+        model.logFailure("Add rule", stage: "Apply", reason: "Timeout", ai: true, unconfirmed: true)
+        XCTAssertEqual(model.history.first?.status, "Unconfirmed")
+        XCTAssertEqual(model.history.first?.success, false)
+        model.report("Kept", "Rule", ai: true)
+        XCTAssertEqual(model.history.first?.status, "Succeeded")
+        XCTAssertEqual(model.history.first?.ai, true)
+    }
+
     func testStopAndErrors() async throws {
         let assistant = Assistant()
+        let model = Monitor()
         assistant.answer = { _, _ in
             try await Task.sleep(for: .seconds(30))
             return ""
         }
-        assistant.send("Hello", provider: .claude, model: Monitor(), page: "Overview")
+        assistant.send("Hello", provider: .claude, model: model, page: "Overview")
         try await Task.sleep(for: .milliseconds(200))
         assistant.stop()
         XCTAssertFalse(assistant.busy)
         assistant.answer = { _, _ in throw Problem("No luck.") }
-        assistant.send("Again", provider: .claude, model: Monitor(), page: "Overview")
+        assistant.send("Again", provider: .claude, model: model, page: "Overview")
         try await finish(assistant)
         XCTAssertEqual(assistant.messages.map(\.role), [.person, .person, .problem])
         XCTAssertEqual(assistant.messages.last?.text, "No luck.")
+        XCTAssertEqual(model.history.map(\.details), ["No luck."])
     }
 
     func testReadsLooseAnswers() throws {

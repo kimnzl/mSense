@@ -31,7 +31,7 @@ import SwiftUI
 enum Sheet: Identifiable {
     case settings, migration, imports
     case edit(EditRequest)
-    case service(Row, ServiceAction)
+    case service(Row, ServiceAction, ai: Bool = false)
     case about
     case firmware
     case vpn(VPNTask)
@@ -397,7 +397,7 @@ extension Dashboard {
             case .edit(let req): Editor(request: req)
             case .migration: MigrationSheet()
             case .imports: LegacyBrowser()
-            case .service(let service, let action): ServiceSheet(service: service, action: action)
+            case .service(let service, let action, let ai): ServiceSheet(service: service, action: action, ai: ai)
             case .about: Guide()
             case .firmware: FirmwareSheet()
             case .vpn(let task): VPNSheet(task: task)

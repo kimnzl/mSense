@@ -385,7 +385,7 @@ extension Monitor {
     }
     /// Runs one change on the firewall, or on the sample data, and reads the result.
     func change(
-        _ title: String, _ details: String, reread: () async -> Void, demo: () throws -> Void, work: (PolicyClient) async throws -> Void
+        _ title: String, _ details: String, ai: Bool = false, reread: () async -> Void, demo: () throws -> Void, work: (PolicyClient) async throws -> Void
     ) async throws {
         guard !readOnly else { throw Problem("Read-only mode is on. Changes cannot be applied.") }
         guard !writing, !updating else { throw Problem("Another change is in progress. Try again in a moment.") }
@@ -408,7 +408,7 @@ extension Monitor {
             throw error
         }
         await reread()
-        report(title, details)
+        report(title, details, ai: ai)
     }
 
     // MARK: Suggestions

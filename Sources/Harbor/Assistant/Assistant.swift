@@ -130,6 +130,7 @@ struct AIMessage: Identifiable, Codable {
             } catch {
                 // A question the person stopped gets no reply, also when the tool reports the stop as a problem.
                 if Task.isCancelled || error is CancellationError { return }
+                model.logFailure(provider.title + " request", stage: stage, reason: error.localizedDescription, ai: true)
                 messages.append(AIMessage(role: .problem, text: error.localizedDescription))
             }
             task = nil
@@ -147,11 +148,15 @@ struct AIMessage: Identifiable, Codable {
         var extra: Set<String> = []
         var usage: Usage?
         while true {
-            stage = "\(provider.title) is thinking…"
+            stage = "Preparing AI context…"
             let data = try AIContext.data(model, refs: refs, forms: forms, extra: extra, usage: usage)
             let prompt = AIPrompt(
                 instructions: AIContext.instructions, content: Self.content(data, messages: messages, page: page))
-            let reply = try AIReply.parse(try await answer(provider, prompt))
+            stage = "Waiting for " + provider.title + "…"
+            let raw = try await answer(provider, prompt)
+            try Task.checkCancellation()
+            stage = "Read AI response"
+            let reply = try AIReply.parse(raw)
             try Task.checkCancellation()
             let wanted = Set(reply.read).intersection(AIReply.extras).subtracting(extra)
             if !wanted.isEmpty && extra.isEmpty {
@@ -174,6 +179,11 @@ struct AIMessage: Identifiable, Codable {
                     { proposal.names["type"] = form.label("type", known) }
                     message.proposals.append(proposal)
                 } catch {
+                    let kind = Proposal.Kind(rawValue: action.kind)?.rawValue.capitalized ?? "Unknown action"
+                    let target = Proposal.targets.contains(action.target) ? action.target : "unknown target"
+                    model.logFailure(
+                        kind + " " + target, stage: provider.title + " · Check suggestion",
+                        reason: error.localizedDescription, ai: true)
                     message.left.append(error.localizedDescription)
                 }
             }
@@ -323,7 +333,7 @@ extension Proposal {
     @MainActor func open(_ ui: Workspace, covering: Bool = false) {
         switch step {
         case .change(let request): ui.edit(request)
-        case .service(let row, let action): ui.sheet = .service(row, action)
+        case .service(let row, let action): ui.sheet = .service(row, action, ai: true)
         case .page(let id):
             if covering { ui.assistant = false }
             ui.go(id)
