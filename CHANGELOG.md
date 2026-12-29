@@ -8,6 +8,7 @@
 - **Read-only mode** blocks configuration changes, service commands, VPN changes and firmware updates in mSense. The web console has its own login.
 - **Change History** keeps the latest 200 results per firewall on this device, with separate demo history. Search by stage, filter by outcome or AI actions, and copy details. **Forget firewall** also clears its history.
 - **Linked port forwards** can be switched on or off from My rules or Port Forwards. Review both effects together before confirming. Disabled pairs stay visible.
+- **Ask AI** can show a read-only comparison of current and suggested values when editing is restricted. It flags unknown values and skips changes that already match.
 - A [local Docker lab](Tests/Lab/README.md) supports opt-in API and traffic tests across four OPNsense releases.
 
 ### Changed

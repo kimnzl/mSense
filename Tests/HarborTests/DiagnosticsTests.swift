@@ -100,6 +100,12 @@ extension DiagnosticsTests {
         let saved = try JSONEncoder().encode(model.profile)
         XCTAssertTrue(try JSONDecoder().decode(Profile.self, from: saved).readOnly)
         XCTAssertFalse(try JSONDecoder().decode(Profile.self, from: Data("{}".utf8)).readOnly)
+        let proposal = Proposal(step: .change(EditRequest(resource: .alias)), reason: "Example")
+        XCTAssertNotNil(proposal.previewReason(model))
+        let context = try AIContext.data(model, refs: AIRefs(), forms: [:], extra: [])
+        let root = try API.object(Data(context.utf8))
+        XCTAssertEqual(root["readOnly"] as? Bool, true)
+        XCTAssertTrue((root["previewOnly"] as? [String])?.contains("alias") == true)
         do {
             _ = try await model.prepare(EditRequest(resource: .alias))
             XCTFail("Opened a writable editor")
@@ -120,5 +126,22 @@ extension DiagnosticsTests {
                 XCTFail("Unexpected write")
             } catch { XCTAssertTrue(error.localizedDescription.contains("Read-only")) }
         }
+    }
+
+    func testSuggestedDifferencesOnlyShowChangesAndNormalizeForwardState() throws {
+        let schema = try FormSchema(
+            ["rule": ["disabled": "0", "descr": "Before", "interface": "wan"]], resource: .forward)
+        var request = EditRequest(resource: .forward, intent: .edit, seed: ["descr": "After", "interface": "wan"])
+        var changes = SuggestedField.differences(request, schema: schema)
+        XCTAssertEqual(changes.map(\.id), ["descr"])
+        XCTAssertEqual(changes.first?.current, "Before")
+        XCTAssertEqual(changes.first?.proposed, "After")
+        request.intent = .disable
+        changes = SuggestedField.differences(request, schema: schema)
+        XCTAssertEqual(changes.first?.current, "Enabled")
+        XCTAssertEqual(changes.first?.proposed, "Disabled")
+        XCTAssertEqual(SuggestedField.differences(request, schema: nil).first?.current, "Unknown")
+        request.intent = .enable
+        XCTAssertTrue(SuggestedField.differences(request, schema: schema).isEmpty)
     }
 }

@@ -54,6 +54,12 @@ import XCTest
         }
         try draw(ConnectionSheet(model: access, draft: access.profile).environment(access).environment(ui), "connected-settings", 545, 1010, dark: true)
         try draw(APICheckPanel().environment(access), "api-access", 510, 700, dark: true)
+        let fields = [
+            SuggestedField(id: "description", label: "Description", current: "Office", proposed: "Allow office VPN to firewall"),
+            SuggestedField(id: "destination_port", label: "Destination port", current: "Any", proposed: "41641"),
+            SuggestedField(id: "state", label: "State", current: "Disabled", proposed: "Enabled"),
+        ]
+        try draw(SuggestedChanges(fields: fields), "suggested-fields", 596, 300, dark: true)
         let add = try await m.prepare(EditRequest())
         try draw(
             Editor(request: EditRequest(), change: add).environment(m).environment(ui), "create", 730, 730)

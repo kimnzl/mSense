@@ -245,6 +245,30 @@ final class LimitTests: XCTestCase {
         XCTAssertEqual(model.history.count, 3)
         XCTAssertFalse(model.writing)
     }
+    @MainActor func testReadOnlyLimitProposal() async throws {
+        let model = Monitor()
+        var request = LimitRequest(address: "192.168.1.25", down: 20_000)
+        request.proposed = "Limit download speed"
+        try await model.run(request)
+        XCTAssertEqual(model.history.first?.ai, true)
+        let saved = try XCTUnwrap(model.limit(request.address))
+        var edit = LimitRequest(.edit, saved)
+        edit.down = 10_000
+        let changes = SuggestedField.differences(edit, current: saved)
+        XCTAssertEqual(changes.map(\.id), ["down"])
+        XCTAssertEqual(changes.first?.current, Speed.text(20_000))
+        XCTAssertEqual(changes.first?.proposed, Speed.text(10_000))
+        model.live = true
+        model.profile.readOnly = true
+        XCTAssertNotNil(Proposal(step: .limit(edit), reason: "").previewReason(model))
+        XCTAssertEqual(API.privilege(for: "trafficshaper/settings/get"), "Firewall: Shaper")
+        do {
+            try await model.run(edit)
+            XCTFail("Read-only profiles cannot apply a limit")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("Read-only")) }
+        XCTAssertFalse(model.completed.contains(edit.id))
+    }
+
     @MainActor func testAskAI() throws {
         let model = Monitor()
         let refs = AIRefs()

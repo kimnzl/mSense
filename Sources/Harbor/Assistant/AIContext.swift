@@ -98,6 +98,12 @@ import Foundation
 
     static func data(_ model: Monitor, refs: AIRefs, forms: [Resource: FormSchema], extra: Set<String>, usage: Usage? = nil) throws -> String {
         var root: Object = ["opnsense": model.firmware]
+        root["readOnly"] = model.readOnly
+        root["previewOnly"] = Proposal.resources.compactMap { name, kind in
+            model.editRestriction(kind) == nil ? nil : name
+        } + (model.readOnly || model.pageBlocked(.services) ? ["service"] : [])
+            + (model.readOnly ? ["limit"] : [])
+            + (model.vpnBlocked ? ["new vpn"] : []) + (model.updatesBlocked ? ["updates"] : [])
         for (section, prefix, keys) in columns {
             let source = section == .rules ? model.customRules : model.rows[section] ?? []
             guard !model.pageBlocked(section), model.rows[section] != nil else {
@@ -197,8 +203,9 @@ import Foundation
         asks a question.
 
         How actions work:
-        - Nothing you propose happens by itself. Each action opens the matching editor, filled in, and the person \
-        reviews and applies it. So never say that something is done, created or changed. Say what you suggest.
+        - Nothing happens automatically. Never claim something is done. With readOnly true, or for any target in \
+        previewOnly, suggest changes as usual but explain how to make them manually in OPNsense. The Show button \
+        only displays differences. Do not tell the person to click Review or Apply. Other changes require review.
         - kind add, edit, enable, disable or delete with target rule, alias, dns, blocklist, forward or outbound.
         - Never propose changes to “\(DefaultLANRule.ipv4.rawValue)” or “\(DefaultLANRule.ipv6.rawValue)”. \
         If asked, explain that changing them could lock the person out of the firewall and requires manual \

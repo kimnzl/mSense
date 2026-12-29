@@ -283,6 +283,8 @@ mSense remembers your conversations. Ask AI opens on the last one, also after yo
 
 An answer can come with cards, one for each change. Press **Review** on a card to open the normal editor, already filled in. Correct anything you like, press **Review changes** to see exactly what will be sent, then apply it. Nothing changes on your firewall before that.
 
+When access is restricted, **Show** opens a read-only preview. For record edits, compare **Current** with the highlighted **Suggested** values. Unchanged fields are omitted. If the record cannot be read, current values appear as **Unknown**. Verify them on the firewall before making a manual change.
+
 <img src="Previews/AskAIReview.png" width="600" alt="Reviewing a DNS blocklist before it is applied">
 
 - Rule changes have the usual 60-second undo on supported releases. Other changes, such as blocklists, don't undo themselves; edit or delete them on their own page.
