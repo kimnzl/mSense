@@ -1,0 +1,39 @@
+#!/bin/busybox sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+for m in virtio virtio_ring virtio_pci_modern_dev virtio_pci_legacy_dev virtio_pci failover net_failover virtio_net; do
+    if [ -f "/$m.ko" ]; then insmod "/$m.ko"; fi
+done
+ip link set lo up
+ip link set eth0 up
+if grep -q side=lan /proc/cmdline; then
+    ip addr add 192.168.1.20/24 dev eth0
+    ip route add default via 192.168.1.1
+    echo msense-lan > /index.html
+    ip link set eth1 up
+    ip addr add 192.168.99.15/24 dev eth1
+    socat TCP-LISTEN:443,bind=192.168.99.15,reuseaddr,fork TCP:192.168.1.1:443 &
+    target=198.18.0.20:8080
+else
+    ip addr add 10.0.2.2/24 dev eth0
+    ip addr add 198.18.0.20/32 dev lo
+    mkdir -p /etc /tmp
+    echo 'root:x:0:0:root:/:/bin/sh' > /etc/passwd
+    echo 'root:x:0:' > /etc/group
+    dnsmasq -d -p 0 -u root -g root --no-hosts --no-resolv --dhcp-leasefile=/tmp/leases --dhcp-range=10.0.2.15,10.0.2.15,255.255.255.0,12h &
+    echo msense-wan > /index.html
+    target=10.0.2.15:18080
+fi
+mkdir /www
+mv /index.html /www
+busybox-extras httpd -h /www -p 8080
+ip addr
+echo ready
+while read -r request; do
+    if [ "$request" = probe ]; then
+        wget -T 6 -O - "http://$target/" || echo "HTTP probe failed"
+    fi
+done

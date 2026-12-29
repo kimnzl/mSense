@@ -455,6 +455,7 @@ The tests use made-up records and an OPNsense simulator in memory. The Swift pac
 | `Sources/Harbor` | The app, shared by Mac, iPhone and iPad |
 | `iOS` | The Xcode project for iPhone and iPad, and the widgets |
 | `Tests/HarborTests` | Tests and the firewall simulator |
+| `Tests/Lab` | Docker lab, release checks and validation results |
 | `Artwork` | The icon, the script that draws it and the README image |
 
 Reference: [API access](https://docs.opnsense.org/development/how-tos/api.html) · [Firewall API](https://docs.opnsense.org/development/api/core/firewall.html) · [Rule order](https://docs.opnsense.org/manual/firewall.html)

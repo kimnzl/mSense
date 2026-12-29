@@ -18,3 +18,9 @@ config-*.xml
 *.pem
 *.p12
 *.mobileprovision
+
+# Local OPNsense lab
+/Tests/Lab/lab/
+/Tests/Lab/.secrets/
+
+/Tests/Lab/scripts/__pycache__/

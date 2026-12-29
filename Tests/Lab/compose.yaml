@@ -1,0 +1,22 @@
+name: msense-lab-${LAB_ID:-267}
+services:
+  firewall:
+    image: msense-opnsense:lab
+    build: .
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    environment:
+      FIREWALL_MB: "${FIREWALL_MB:-2048}"
+    ports:
+      - "127.0.0.1:${LAB_PORT:-18443}:8443"
+    volumes:
+      - ./lab/${LAB_VERSION:-26.7}:/lab
+      - type: bind
+        source: ${LAB_ISO:-./lab/${LAB_VERSION:-26.7}/installer.iso}
+        target: /installer.iso
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 1m
+    command: /run-lab
