@@ -357,16 +357,26 @@ extension Monitor {
         let started = Date()
         do {
             let state = try await VPNClient(api: PolicyClient(api: reader())).read()
-            guard live, owner.id == profile.id, !stale(started) else { return }
+            guard live, owner.login == profile.login, !stale(started) else { return }
+            permissions.vpn = AccessResult(nil, path: "wireguard/general/get")
             if vpn != state { vpn = state }
             if !vpnIssue.isEmpty { vpnIssue = "" }
         } catch {
-            guard live, owner.id == profile.id, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+            guard live, owner.login == profile.login, !(error is CancellationError), (error as? URLError)?.code != .cancelled else {
+                return
+            }
+            if error is AccessDenied || permissions.vpn?.blocked != true {
+                permissions.vpn = AccessResult(error, path: "wireguard/general/get")
+            }
+            if error is AccessDenied { vpn = nil }
             vpnIssue = error.localizedDescription
         }
     }
     /// Runs one change. `demo` makes the same change to the sample data.
-    func changeVPN(_ title: String, _ details: String, demo: (inout VPNState) -> Void, _ work: (VPNClient) async throws -> Void) async throws {
+    func changeVPN(
+        _ title: String, _ details: String, demo: (inout VPNState) -> Void, _ work: (VPNClient) async throws -> Void
+    ) async throws {
+        guard !vpnBlocked else { throw Problem("WireGuard changes are unavailable. Check Settings → API access.") }
         try await change(title, details, reread: readVPN) {
             var state = vpn ?? VPNState()
             demo(&state)
@@ -377,6 +387,7 @@ extension Monitor {
     func change(
         _ title: String, _ details: String, reread: () async -> Void, demo: () throws -> Void, work: (PolicyClient) async throws -> Void
     ) async throws {
+        guard !readOnly else { throw Problem("Read-only mode is on. Changes cannot be applied.") }
         guard !writing, !updating else { throw Problem("Another change is in progress. Try again in a moment.") }
         syncMigrationStatus()
         guard !migrationPending else { throw Problem("Finish or recover the rule migration first.") }
@@ -392,6 +403,7 @@ extension Monitor {
             writing = false
         } catch {
             writing = false
+            if (error as? Problem)?.readOnly == true { enforceReadOnly() }
             await reread()
             throw error
         }

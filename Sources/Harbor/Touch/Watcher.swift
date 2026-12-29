@@ -34,6 +34,7 @@ import WidgetKit
     }
     /// The firewall only learns about new versions when asked. The answer is there at the next check.
     nonisolated private static func look(_ profile: Profile) async {
+        guard !profile.readOnly else { return }
         let store = UserDefaults.standard
         let last = store.object(forKey: Monitor.lastCheck(profile.id)) as? Date ?? .distantPast
         guard store.object(forKey: Monitor.daily) as? Bool ?? true, Date().timeIntervalSince(last) > 86_400 else { return }

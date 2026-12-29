@@ -347,11 +347,12 @@ extension Monitor {
         let started = Date()
         do {
             let state = try await ShaperClient(api: PolicyClient(api: reader())).read()
-            guard live, owner.id == profile.id, !stale(started) else { return }
+            guard live, owner.login == profile.login, !stale(started) else { return }
             if shaper != state { shaper = state }
             if !shaperIssue.isEmpty { shaperIssue = "" }
         } catch {
-            guard live, owner.id == profile.id, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+            guard live, owner.login == profile.login, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+            if error is AccessDenied { shaper = nil }
             shaperIssue = error.localizedDescription
         }
     }

@@ -141,7 +141,7 @@ struct Editor: View {
                         Button(live ? (timed ? "Apply with rollback" : "Save and apply") : "Apply in demo") {
                             Task { await apply() }
                         }.buttonStyle(Primary(danger: request.intent == .remove))
-                            .disabled(model.writing || (model.live && !timed && !confirmed))
+                            .disabled(model.writing || model.editRestriction(request.resource) != nil || (model.live && !timed && !confirmed))
                     } else {
                         Button("Review changes", systemImage: "arrow.right") {
                             let issues = change?.errors() ?? []
@@ -238,6 +238,10 @@ struct Editor: View {
     }
     func apply() async {
         guard let change, !busy, !model.writing, !isPending else { return }
+        if let reason = model.editRestriction(change.resource) {
+            error = reason
+            return
+        }
         model.syncMigrationStatus()
         guard !model.migrationPending else { ui.sheet = .migration; return }
         guard change.errors().isEmpty else {
@@ -274,6 +278,7 @@ struct Editor: View {
                 await finish("Applied")
             }
         } catch let failure as CommitFailure {
+            model.recordWriteFailure(failure, resource: change.resource)
             uncertain = true
             staged = true
             currentID = failure.savedID ?? ""
@@ -282,6 +287,7 @@ struct Editor: View {
             self.error = failure.message + " Check for pending settings before retrying."
             model.logFailure(title, stage: failure.stage, reason: self.error, ai: request.proposed != nil, unconfirmed: true)
         } catch {
+            model.recordWriteFailure(error, resource: change.resource)
             self.error = error.localizedDescription
         }
     }

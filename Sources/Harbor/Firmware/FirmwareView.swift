@@ -201,10 +201,10 @@ struct FirmwareSheet: View {
                 if !Touch.on { Button("Close") { close() }.keyboardShortcut(.cancelAction).buttonStyle(Quiet()) }
                 RowSpacer()
                 Button(model.checking ? "Checking…" : "Check now") { Task { await model.checkForUpdate() } }
-                    .buttonStyle(Quiet()).disabled(model.checking)
+                    .buttonStyle(Quiet()).disabled(model.checking || model.updatesBlocked)
                 if info.available {
                     Button(info.state == .upgrade ? "Upgrade" : "Update") { confirming = true }.buttonStyle(Primary())
-                        .disabled(model.checking || model.writing)
+                        .disabled(model.checking || model.writing || model.updatesBlocked)
                 }
             }
         }.padding(.horizontal, handset ? 16 : 22).padding(.vertical, Touch.size(16, 10))

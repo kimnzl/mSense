@@ -35,6 +35,36 @@ import XCTest
         let plain = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         XCTAssertEqual(plain?["address"] as? String, "https://a.test")
     }
+    func testProfileSettingsAndHistoryFollowFirewall() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var home = firewall(1, "Home")
+        home.apiVersion = .legacy
+        home.known = "router"
+        let office = firewall(2, "Office")
+        saved = [home, office]
+        let model = Monitor(historyRoot: root)
+        model.keyring = Keyring(read: { self.saved }, write: { self.saved = $0 })
+        await model.restore()
+        let connection = model.permissions.id
+        model.report("Home change", "")
+        model.enforceReadOnly()
+        home.readOnly = true
+        let data = try JSONEncoder().encode(Profile.Stored(saved))
+        XCTAssertEqual(try JSONDecoder().decode(Profile.Stored.self, from: data).list, [home, office])
+        await model.open(office.id)
+        XCTAssertNotEqual(connection, model.permissions.id)
+        XCTAssertFalse(model.readOnly)
+        XCTAssertTrue(model.history.isEmpty)
+        model.report("Office change", "")
+        await model.open(home.id)
+        XCTAssertEqual(model.history.map(\.title), ["Home change"])
+        await model.forget(home.id)
+        XCTAssertEqual(model.history.map(\.title), ["Office change"])
+        XCTAssertTrue(try ChangeHistoryStore(home.address, in: root).load().isEmpty)
+        XCTAssertEqual(ChangeHistoryStore("https://HOME:443/", in: root).file, ChangeHistoryStore("https://home", in: root).file)
+    }
+
     func testRollbackWithOnlySystemVersion() {
         let model = Monitor()
         model.live = true

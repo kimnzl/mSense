@@ -268,7 +268,7 @@ struct PolicyClient: Sendable {
         let savedID: String
         do { savedID = try await write(change) } catch let validation as ValidationFailure { throw validation } catch {
             // Never automatically restore an entire model on validation or network errors.
-            throw CommitFailure(message: error.localizedDescription, revision: revision, started: nil)
+            throw CommitFailure(message: error.localizedDescription, revision: revision, started: nil, permissionFailure: error)
         }
         let now = Date()
         do {
@@ -277,7 +277,7 @@ struct PolicyClient: Sendable {
         } catch {
             throw CommitFailure(
                 message: "The change was saved, but apply or verification failed. " + error.localizedDescription,
-                revision: revision, started: now, savedID: savedID)
+                revision: revision, started: now, savedID: savedID, permissionFailure: error)
         }
         return Receipt(uuid: savedID, revision: revision, started: now)
     }

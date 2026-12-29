@@ -42,7 +42,18 @@ extension Monitor {
         guard live else { return }
         let owner = profile
         let api = reader()
-        let raw = try? API.object(await api.request("core/firmware/status"))
+        let raw: Object?
+        do {
+            raw = try API.object(await api.request("core/firmware/status"))
+            guard live, owner.login == profile.login else { return }
+            permissions.firmware = AccessResult(nil, path: "core/firmware/status")
+        } catch {
+            guard live, owner.login == profile.login, !Task.isCancelled else { return }
+            if error is AccessDenied || permissions.firmware?.blocked != true {
+                permissions.firmware = AccessResult(error, path: "core/firmware/status")
+            }
+            raw = nil
+        }
         var info = raw.map(FirmwareInfo.init)
         if info == nil || info!.version.isEmpty, let version = try? await api.firmware() {
             info = info ?? FirmwareInfo()
@@ -58,6 +69,7 @@ extension Monitor {
     }
     /// Asks the firewall to look for updates, then reads the result.
     func checkForUpdate() async {
+        guard !updatesBlocked else { return }
         guard !checking, !updating else { return }
         checking = true
         updateIssue = ""
@@ -66,29 +78,34 @@ extension Monitor {
             try? await Task.sleep(for: .seconds(1))
             return
         }
-        let owner = profile.id
+        let owner = profile
         do {
             let api = reader()
             let client = PolicyClient(api: api)
             let before = (try? await client.get("core/firmware/upgradestatus")).flatMap { JSONFields.text($0["log"]) } ?? ""
+            guard live, owner.login == profile.login else { return }
             _ = try await client.post("core/firmware/check")
-            UserDefaults.standard.set(Date(), forKey: Self.lastCheck(owner))
+            UserDefaults.standard.set(Date(), forKey: Self.lastCheck(owner.id))
             let started = Date()
             while Date().timeIntervalSince(started) < 120 {
                 try await Task.sleep(for: .seconds(2))
-                guard owner == profile.id else { return }
+                guard live, owner.login == profile.login else { return }
                 guard let answer = try? await client.get("core/firmware/upgradestatus") else { continue }
                 let progress = FirmwareRun.progress(answer, before: before, waited: Date().timeIntervalSince(started))
                 if progress == .done || progress == .reboot { break }
             }
             await readUpdate()
-        } catch { if owner == profile.id { updateIssue = error.localizedDescription } }
+        } catch {
+            guard live, owner.login == profile.login else { return }
+            if (error as? Problem)?.readOnly == true { enforceReadOnly() }
+            updateIssue = error.localizedDescription
+        }
     }
     nonisolated static func lastCheck(_ id: Profile.ID) -> String { "firmwareChecked." + id }
-    static let daily = "firmwareDaily"
+    nonisolated static let daily = "firmwareDaily"
     /// Without this the firewall only learns about updates when someone opens its own update page.
     func checkDaily() async {
-        guard live, !checking, UserDefaults.standard.object(forKey: Self.daily) as? Bool ?? true else { return }
+        guard live, !updatesBlocked, !checking, UserDefaults.standard.object(forKey: Self.daily) as? Bool ?? true else { return }
         let last = UserDefaults.standard.object(forKey: Self.lastCheck(profile.id)) as? Date ?? .distantPast
         guard Date().timeIntervalSince(last) > 86_400 else { return }
         // Counts as today's check even if it fails, so a missing permission isn't tried every few seconds.
@@ -106,6 +123,7 @@ extension Monitor {
     }
     /// Starts the update that was shown and confirmed.
     func install(_ info: FirmwareInfo) async {
+        guard !updatesBlocked else { return }
         guard info.available, !updating, !writing else { return }
         syncMigrationStatus()
         guard !migrationPending else {
@@ -135,6 +153,7 @@ extension Monitor {
         } catch {
             run = nil
             updating = false
+            if (error as? Problem)?.readOnly == true { enforceReadOnly() }
             updateIssue = error.localizedDescription
             return
         }

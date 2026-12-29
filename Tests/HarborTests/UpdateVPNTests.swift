@@ -4,6 +4,16 @@ import XCTest
 @testable import Harbor
 
 final class FirmwareTests: XCTestCase {
+    @MainActor func testReadOnlyCheckDoesNotConsumeDailyUpdate() async {
+        let model = Monitor()
+        model.profile = Profile(address: "https://" + UUID().uuidString + ".invalid", readOnly: true)
+        model.live = true
+        let key = Monitor.lastCheck(model.profile.id)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        await model.checkDaily()
+        XCTAssertNil(UserDefaults.standard.object(forKey: key))
+    }
+
     func testReadsAnUpdate() {
         let info = FirmwareInfo([
             "status": "update", "status_reboot": "1", "status_msg": "There are 2 updates available, total download size is 120.4MiB. This update requires a reboot.",

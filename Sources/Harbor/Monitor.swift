@@ -37,12 +37,24 @@ struct Sample: Identifiable {
 
 @MainActor @Observable final class Monitor {
     var profile = Profile()
+
+    func enforceReadOnly() {
+        guard live, !profile.readOnly else { return }
+        profile.readOnly = true
+        notice = "OPNsense denied configuration writes. Read-only mode is on for this connection."
+        guard firewalls.contains(where: { $0.id == profile.id }) else { return }
+        do { try keep(profile) } catch {
+            notice += " Couldn’t save this setting to the Keychain. Enable it again when reconnecting."
+        }
+    }
     /// Every saved firewall, sorted by name. One of them is open.
     private(set) var firewalls: [Profile] = []
     @ObservationIgnored var keyring = Keyring()
     /// What was changed on the firewalls that are not open.
     @ObservationIgnored private var histories: [Profile.ID: [HistoryEntry]] = [:]
     var live = false
+    var permissions = Permissions()
+    @ObservationIgnored private var permissionTask: Task<Void, Never>?
     var previewMode = false
     @ObservationIgnored private let historyRoot: URL?
     @ObservationIgnored private var historyStore: ChangeHistoryStore?
@@ -247,6 +259,7 @@ struct Sample: Identifiable {
                 live = true
                 openHistory()
                 await refresh()
+                startPermissions()
             }
         } catch { self.error = error.localizedDescription }
     }
@@ -296,6 +309,7 @@ struct Sample: Identifiable {
         // A reading of the firewall before ends by itself, its connection is closed.
         while busy { try? await Task.sleep(for: .milliseconds(50)) }
         if profile.id == id { await refresh() }
+        if profile.id == id { startPermissions() }
     }
     func rename(_ id: Profile.ID, _ name: String) {
         let name = String(name.clean.prefix(60))
@@ -341,6 +355,7 @@ struct Sample: Identifiable {
         } catch { self.error = error.localizedDescription }
     }
     private func loadDemo() {
+        resetPermissions()
         generation = UUID()
         live = false
         syncMigrationStatus()
@@ -368,6 +383,7 @@ struct Sample: Identifiable {
     }
     /// Forgets everything read from the previous firewall.
     private func clearReadings() {
+        resetPermissions()
         generation = UUID()
         dropLink()
         rows.replace([:])
@@ -450,6 +466,7 @@ struct Sample: Identifiable {
                 switch result.value {
                 case .success(let records):
                     if let last = lastRead[id], last > started { continue }
+                    permissions.record(id, error: nil)
                     if result.inventory && legacyInventory != result.legacy { legacyInventory = result.legacy }
                     rows[id] = records
                     lastRead[id] = started
@@ -462,6 +479,12 @@ struct Sample: Identifiable {
                         APICompatibilityCache.shared.setVersion(parsed, for: profile.address)
                     }
                 case .failure(let problem):
+                    permissions.record(id, error: problem)
+                    if permissions.pages[id]?.blocked == true {
+                        rows[id] = nil
+                        lastRead[id] = nil
+                        if id == .rules { legacyInventory = nil }
+                    }
                     failures[id] = problem.localizedDescription
                     if !(problem is CancellationError) { unread[id] = failures[id] }
                     // Some releases lack individual blocklists. Only their own page has to say so.
@@ -602,8 +625,13 @@ struct Sample: Identifiable {
         live = true
         updated = Date()
         record(started)
+        for (id, result) in results {
+            if case .failure(let problem) = result { permissions.record(id, error: problem) }
+            else { permissions.record(id, error: nil) }
+        }
         learn()
         Task { await readUpdate() }
+        startPermissions()
     }
     /// Adds the firewalls of a paired Mac. Those that are here already stay as they are.
     /// They are kept also when they can't be reached right now, as the pairing code works only once.
@@ -619,7 +647,11 @@ struct Sample: Identifiable {
                 added.append(item)
             }
             // The login that works on the Mac helps out where the one here doesn't.
-            if live, !error.isEmpty, let better = list.first(where: { $0.id == profile.id }), better.login != profile.login {
+            if live, !error.isEmpty, var better = list.first(where: { $0.id == profile.id }),
+                better.key != profile.key || better.secret != profile.secret || better.pin != profile.pin {
+                // Pairing may repair a login, but must not lift a local read-only restriction.
+                better.readOnly = profile.readOnly || better.readOnly
+                better.apiVersion = profile.apiVersion
                 await refresh(connecting: better)
                 if profile.login == better.login { all = [profile] + all.filter { $0.id != profile.id } }
             }
@@ -629,6 +661,42 @@ struct Sample: Identifiable {
             return (added, error.isEmpty ? nil : error)
         } catch { return ([], error.localizedDescription) }
     }
+
+    private func resetPermissions() {
+        permissionTask?.cancel()
+        permissionTask = nil
+        permissions = Permissions()
+    }
+
+    func startPermissions(manual: Bool = false) {
+        guard live, !previewMode, observed.isEmpty, !writing, !permissions.running else { return }
+        let token = generation
+        let account = profile
+        permissions.running = true
+        permissionTask = Task { [weak self] in
+            guard let self, self.generation == token, !Task.isCancelled else { return }
+            defer { if self.generation == token { self.permissions.running = false } }
+            let client = PolicyClient(api: self.reader())
+            for resource in Resource.allCases {
+                guard let check = try? await APICheck.read(resource, from: client),
+                      self.generation == token, self.profile.login == account.login, !Task.isCancelled else { return }
+                self.permissions.record(check)
+            }
+            // Reuse regular list reads and provider fallbacks. Limit concurrency on small appliances.
+            let sections = SectionID.network.filter { manual || self.permissions.pages[$0] == nil }
+            for index in stride(from: 0, to: sections.count, by: 2) {
+                guard self.generation == token, self.profile.login == account.login, !Task.isCancelled, !self.writing else { return }
+                guard await self.pull(Array(sections.dropFirst(index).prefix(2))) != nil else { return }
+            }
+            guard self.generation == token, self.profile.login == account.login, !self.writing, !Task.isCancelled else { return }
+            await self.readVPN()
+            guard self.generation == token, !Task.isCancelled else { return }
+            if manual { await self.readUpdate() }
+            guard self.generation == token, !Task.isCancelled else { return }
+            self.permissions.checked = Date()
+        }
+    }
+
     /// A refresh the user asked for.
     func reload() async {
         guard !fetching else { return }
@@ -727,6 +795,7 @@ struct Sample: Identifiable {
         return change
     }
     private func blank(_ request: EditRequest) async throws -> Change {
+        if let reason = editRestriction(request.resource) { throw Problem(reason) }
         if !live {
             let schema = Demo.schema(request.resource, rows: rows.all)
             try PolicyClient.checkSeed(request, schema)
