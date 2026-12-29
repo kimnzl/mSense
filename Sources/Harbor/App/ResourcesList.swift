@@ -319,9 +319,7 @@ struct ResourceMenu: View {
         } else if section == .rules && [.legacy,.linked].contains(row.origin) {
             Button("Review migration", systemImage: "arrow.left.arrow.right.square"){ui.reviewMigration(row)}
             Button("Open legacy editor", systemImage: "macwindow") {
-                ui.console(
-                    ConsoleRoute.legacy(row, interfaces: model.rows[.interfaces] ?? []),
-                    match: row.firstValue("description", "descr"))
+                ui.openLegacyRule(row, interfaces: model.rows[.interfaces] ?? [])
             }
         } else {
             Button("Open console", systemImage: "macwindow") { ui.console("/") }

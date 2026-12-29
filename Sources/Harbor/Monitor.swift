@@ -789,10 +789,19 @@ struct Sample: Identifiable {
         }
     }
 
+    /// A saved suggestion may refer to a rule that was renamed since the chat.
+    func protectedLANRule(for request: EditRequest) -> DefaultLANRule? {
+        guard request.resource == .rule, !request.intent.creating else { return nil }
+        if let rule = request.row.defaultLANRule { return rule }
+        guard let id = request.row["uuid"] else { return nil }
+        return rows[.rules]?.first { $0["uuid"] == id }?.defaultLANRule
+    }
+
     func prepare(_ request: EditRequest) async throws -> Change {
         guard request.proposed != nil else { return try await blank(request) }
         var stage = "Load editor"
         do {
+            if let rule = protectedLANRule(for: request) { throw Problem(rule.aiRefusal) }
             let change = try await blank(request)
             stage = "Fill suggested fields"
             let prepared = request.intent.direct ? change : try change.filled(with: request.seed)
@@ -817,7 +826,7 @@ struct Sample: Identifiable {
             if request.intent != .add {
                 for (k, v) in request.row where schema.values[k] != nil { original[k] = v }
             }
-            return PolicyClient.makeChange(request, schema: schema, original: original)
+            return try PolicyClient.makeChange(request, schema: schema, original: original)
         }
         // The version decides whether a change can be undone on a timer.
         if firmware.isEmpty { await readUpdate() }

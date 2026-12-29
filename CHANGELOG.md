@@ -13,6 +13,7 @@
 
 - mSense supports OPNsense 25.1 and later and adapts API routes and DHCP lease lookups to the release. On 25.1 and 25.7, use the console for port forwards and individual DNS blocklists.
 - **OPNsense 26.7 applies rule changes immediately after confirmation.** There is no timed rollback or Keep changes button on this release. Make sure you have another way to reach the firewall before applying rules.
+- Editing either default LAN allow rule requires acknowledging the risk of losing access. Ask AI cannot change these rules. Rule review warns when an earlier quick pass could bypass a block.
 
 ### Fixed
 

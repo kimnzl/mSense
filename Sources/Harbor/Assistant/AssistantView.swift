@@ -498,16 +498,23 @@ private struct ProposalCard: View {
             }
             if done {
                 if let row = proposal.waiting(model), case .change(let request) = proposal.step {
-                    HStack {
-                        Text("Saved, still switched off").smallText()
-                        Spacer(minLength: 6)
-                        Button("Switch on") {
-                            ui.edit(EditRequest(resource: request.resource, intent: .enable, row: row))
-                        }.buttonStyle(Quiet(small: true)).disabled(blocked)
+                    if request.resource == .rule, let rule = row.defaultLANRule {
+                        Notice(message: rule.aiRefusal, icon: "hand.raised.fill", tint: .amber)
+                    } else {
+                        HStack {
+                            Text("Saved, still switched off").smallText()
+                            Spacer(minLength: 6)
+                            Button("Switch on") {
+                                ui.edit(EditRequest(resource: request.resource, intent: .enable, row: row,
+                                    proposed: "Switch on the saved suggestion."))
+                            }.buttonStyle(Quiet(small: true)).disabled(blocked)
+                        }
                     }
                 } else {
                     Text("Done").smallText()
                 }
+            } else if case .change(let request) = proposal.step, let rule = model.protectedLANRule(for: request) {
+                Notice(message: rule.aiRefusal, icon: "hand.raised.fill", tint: .amber)
             } else {
                 Button {
                     assistant.mark(proposal.id)

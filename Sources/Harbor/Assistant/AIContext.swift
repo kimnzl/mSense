@@ -114,6 +114,7 @@ import Foundation
                     } else {
                         item["note"] = "cannot be changed in mSense"
                     }
+                    if section == .rules, let rule = row.defaultLANRule { item["note"] = rule.aiRefusal }
                 }
                 return item
             }
@@ -190,6 +191,9 @@ import Foundation
         - Nothing you propose happens by itself. Each action opens the matching editor, filled in, and the person \
         reviews and applies it. So never say that something is done, created or changed. Say what you suggest.
         - kind add, edit, enable, disable or delete with target rule, alias, dns, blocklist, forward or outbound.
+        - Never propose changes to “\(DefaultLANRule.ipv4.rawValue)” or “\(DefaultLANRule.ipv6.rawValue)”. \
+        If asked, explain that changing them could lock the person out of the firewall and requires manual \
+        confirmation in Firewall Rules. You may explain what these rules do.
         - kind start, stop or restart with target service.
         - kind open with target page takes the person somewhere. id is a page name: Overview, Interfaces, Gateways, \
         Devices, Firewall Rules, Aliases, Port Forwards, Outbound NAT, Live Log, Speed Limits, DHCP Leases, DNS Overrides, DNS Blocklists, \

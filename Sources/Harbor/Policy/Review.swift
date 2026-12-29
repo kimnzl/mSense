@@ -51,6 +51,9 @@ struct Review: View {
                             .font(.ui(13, .medium)).foregroundStyle(Color.amber)
                     }
                 }
+                if let warning = change.orderWarning(among: model.managed) {
+                    Notice(message: warning, icon: "exclamationmark.triangle.fill", tint: .amber)
+                }
                 ForEach(change.warnings, id: \.self) { text in
                     Notice(message: text, icon: "exclamationmark.triangle.fill", tint: .amber)
                 }

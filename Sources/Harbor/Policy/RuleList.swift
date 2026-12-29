@@ -354,9 +354,7 @@ struct RuleMenu: View {
                 Button("Copy to native draft", systemImage: "doc.on.doc") { ui.edit(EditRequest(legacySource: row)) }.disabled(model.editRestriction(.rule) != nil)
             }
             Button("Open legacy editor", systemImage: "macwindow") {
-                ui.console(
-                    ConsoleRoute.legacy(row, interfaces: model.rows[.interfaces] ?? []),
-                    match: row.firstValue("description", "descr"))
+                ui.openLegacyRule(row, interfaces: model.rows[.interfaces] ?? [])
             }
         } else if row.origin == .linked {
             Button("Review NAT reference",systemImage:"link"){ui.reviewMigration(row)}

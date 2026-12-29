@@ -57,6 +57,13 @@ import XCTest
         let add = try await m.prepare(EditRequest())
         try draw(
             Editor(request: EditRequest(), change: add).environment(m).environment(ui), "create", 730, 730)
+        var lan = Demo.rules[0]
+        lan["description"] = DefaultLANRule.ipv6.rawValue
+        let protected = EditRequest(intent: .disable, row: lan)
+        let guarded = try await m.prepare(protected)
+        try draw(
+            Editor(request: protected, change: guarded, reviewing: true).environment(m).environment(ui),
+            "lan-warning", 490, 320, dark: true)
         let toggle = try await m.prepare(EditRequest(intent: .disable, row: Demo.rules[0]))
         try draw(
             Editor(request: EditRequest(intent: .disable, row: Demo.rules[0]), change: toggle, reviewing: true)

@@ -13,6 +13,7 @@ struct Editor: View {
     @State private var started: Date?
     @State private var currentID = ""
     @State private var confirmed = false
+    @State private var lockoutConfirmed = false
     @State private var uncertain = false
     @State private var staged = false
     @State private var previous: [Row] = []
@@ -53,6 +54,23 @@ struct Editor: View {
     /// The system close button on iPhone and iPad. Asks first if something was typed.
     var closable: Bool { !busy && (!isPending || expirationChecked) }
     var body: some View {
+        if let rule = change?.protectedLANRule, !lockoutConfirmed {
+            VStack(spacing: 18) {
+                IconBox(name: "exclamationmark.triangle.fill", tint: .amber, size: 52)
+                Text("You could lose firewall access").titleFont(21)
+                Text(rule.warning).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Cancel") { ui.sheet = nil }.keyboardShortcut(.cancelAction).buttonStyle(Quiet())
+                    Spacer()
+                    Button("I understand, continue") { lockoutConfirmed = true }.buttonStyle(Primary(danger: true))
+                }.padding(.top, 8)
+            }.sheetFit(490, padding: 26)
+        } else {
+            editor
+        }
+    }
+
+    private var editor: some View {
         VStack(spacing: 0) {
             if !Touch.on { HStack(spacing: 12) {
                 IconBox(name: request.resource.section.icon, tint: .accent, size: 38)
@@ -245,7 +263,8 @@ struct Editor: View {
         if staged || expirationChecked { ui.reload = UUID() }
     }
     func apply() async {
-        guard let change, !busy, !model.writing, !isPending else { return }
+        guard let change, !busy, !model.writing, !isPending,
+            change.protectedLANRule == nil || lockoutConfirmed else { return }
         if let reason = model.editRestriction(change.resource) {
             error = reason
             return
@@ -278,7 +297,8 @@ struct Editor: View {
         let api = API(model.profile)
         defer { api.session.invalidateAndCancel() }
         do {
-            let receipt = try await PolicyClient(api: api).commit(change, timed: timed)
+            let receipt = try await PolicyClient(api: api).commit(
+                change, timed: timed, lockoutConfirmed: lockoutConfirmed)
             currentID = receipt.uuid
             if let id = receipt.revision {
                 revision = id

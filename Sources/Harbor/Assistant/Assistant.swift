@@ -332,7 +332,9 @@ extension Proposal {
     /// `covering` means that the conversation hides the pages, so it has to make way for one.
     @MainActor func open(_ ui: Workspace, covering: Bool = false) {
         switch step {
-        case .change(let request): ui.edit(request)
+        case .change(var request):
+            if request.proposed == nil { request.proposed = reason }
+            ui.edit(request)
         case .service(let row, let action): ui.sheet = .service(row, action, ai: true)
         case .page(let id):
             if covering { ui.assistant = false }

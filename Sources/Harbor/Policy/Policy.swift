@@ -1,6 +1,18 @@
 import Darwin
 import Foundation
 
+enum DefaultLANRule: String, CaseIterable, Sendable {
+    case ipv4 = "Default allow LAN to any rule"
+    case ipv6 = "Default allow LAN IPv6 to any rule"
+
+    var warning: String {
+        "Changing “\(rawValue)” could lock you out of your firewall. Make sure you have another way to reach it before continuing."
+    }
+    var aiRefusal: String {
+        "AI can’t change “\(rawValue)” because you could lose access to your firewall. To review it yourself, open Firewall Rules."
+    }
+}
+
 enum RuleOrigin: String, CaseIterable, Identifiable {
     case managed = "Managed"
     case legacy = "Legacy"
@@ -25,6 +37,10 @@ extension Dictionary where Key == String, Value == String {
     var origin: RuleOrigin { .classify(self) }
     var isEnabled: Bool { !flag("disabled") && (self["enabled"] == nil || flag("enabled")) }
     var ruleTitle: String { firstValue("description", "descr", "label", fallback: "Untitled rule") }
+    var defaultLANRule: DefaultLANRule? {
+        let title = ruleTitle.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return DefaultLANRule.allCases.first { $0.rawValue.caseInsensitiveCompare(title) == .orderedSame }
+    }
     var ruleInterface: String {
         let raw = firstValue("%interface", "interface", fallback: "Floating")
         return (flag("interfacenot") ? "Except " : "") + raw
@@ -341,6 +357,12 @@ struct Change: Sendable {
     let schema: FormSchema
     let original: Row
     var fields: Row
+    private(set) var listedLANRule: DefaultLANRule?
+    // Use the saved rule and the list snapshot, never the editable description.
+    var protectedLANRule: DefaultLANRule? {
+        guard resource == .rule, !intent.creating else { return nil }
+        return original.defaultLANRule ?? listedLANRule
+    }
     var title: String { resource.title(fields) }
     var headline: String { intent.rawValue + " " + resource.rawValue }
     var payload: Row {
@@ -488,6 +510,24 @@ struct Change: Sendable {
         }
         return parts.count == 1 || Int(parts[0])! <= Int(parts[1])!
     }
+    func orderWarning(among rules: [Row]) -> String? {
+        guard resource == .rule, intent != .remove, fields["interface"] == "lan",
+            !fields.flag("interfacenot"), fields["direction"] == "in",
+            ["block", "reject"].contains(fields["action"]), let sequence = Int(fields.firstValue("sequence"))
+        else { return nil }
+        for rule in rules {
+            guard let name = rule.defaultLANRule, rule["uuid"] != uuid, rule.isEnabled, rule.flag("quick"),
+                rule["action"] == "pass", rule["interface"] == "lan", rule["direction"] == "in",
+                !rule.flag("interfacenot"), let earlier = Int(rule.firstValue("sequence")), earlier <= sequence
+            else { continue }
+            let family = fields.firstValue("ipprotocol")
+            if ["inet", "inet6"].contains(family), ["inet", "inet6"].contains(rule["ipprotocol"]),
+                rule["ipprotocol"] != family { continue }
+            return "“\(name.rawValue)” has sequence \(earlier) and stops on match. It may allow traffic before this rule can block it. Check the rule order and test a new connection."
+        }
+        return nil
+    }
+
     var warnings: [String] {
         var list: [String] = []
         if intent == .remove { list.append("This will delete the record. Any dependent settings may be affected.") }

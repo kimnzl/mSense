@@ -218,6 +218,7 @@ Choose **Add** in **Settings**, or **Firewall → Add Firewall…** in the Mac's
 - **Timed rollback** was verified on 25.1, 25.7 and 26.1.6. The firewall restores the previous rules after about 60 seconds unless you choose **Keep changes**. The timer runs on the firewall even if mSense loses its connection.
 - **Your first rule:** save it switched off, then switch it on. The timer needs an earlier version to go back to.
 - **NAT, aliases, DNS and services** have no timed undo. You confirm them directly.
+- **Rule order matters.** An earlier quick pass can let traffic through before a block runs. On a fresh 26.7 install, the default IPv4 LAN pass already had sequence 1. Assigning a block the same number did not stop our test connection.
 - Undoing also reverts other rule changes made since the timer started, so avoid editing in two places at once.
 - mSense checks that the settings were saved. It does not test that traffic flows as you intended. Existing connections can outlive a rule change, so test with a new one.
 - If the outcome of a change is unclear, mSense does not try again by itself. Check the firewall first.
@@ -319,6 +320,7 @@ AI makes mistakes. Read each suggestion before you apply it, above all one that 
 
 ### Rules
 
+- Changing **Default allow LAN to any rule** or **Default allow LAN IPv6 to any rule** could lock you out of your firewall. mSense asks you to acknowledge that risk before editing either rule. Ask AI can explain these rules but cannot change them.
 - A new rule starts switched off. Pick a template or fill in the fields, then choose **Review changes**. A port range uses a dash, such as `8000-8100`.
 - Lower sequence numbers run first within a priority group. **Run order** shows OPNsense's own list, including automatic rules.
 - **Legacy** rules open in OPNsense's original editor inside the app. **Copy to native draft** makes a switched-off copy for you to check. The original stays in place.

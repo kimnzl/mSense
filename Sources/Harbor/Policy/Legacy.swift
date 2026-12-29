@@ -1,5 +1,36 @@
 import SwiftUI
 
+struct LegacyRuleConfirmation: ViewModifier {
+    let ui: Workspace
+    let model: Monitor
+    let inSheet: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .alert("You could lose firewall access", isPresented: Binding(
+                get: { (ui.sheet != nil) == inSheet && ui.pendingLegacyRule != nil }, set: { if !$0 { ui.pendingLegacyRule = nil } }
+            ), presenting: ui.pendingLegacyRule) { row in
+                Button("Cancel", role: .cancel) {}
+                Button("I understand, continue", role: .destructive) {
+                    ui.console(ConsoleRoute.legacy(row, interfaces: model.rows[.interfaces] ?? []),
+                               match: row.firstValue("description", "descr"))
+                }
+            } message: { row in
+                Text(row.defaultLANRule?.warning ?? "")
+            }
+    }
+}
+
+extension Workspace {
+    func openLegacyRule(_ row: Row, interfaces: [Row]) {
+        if row.defaultLANRule != nil {
+            pendingLegacyRule = row
+            return
+        }
+        console(ConsoleRoute.legacy(row, interfaces: interfaces), match: row.firstValue("description", "descr"))
+    }
+}
+
 /// The migration export is converted by OPNsense. Import only a single
 /// disabled draft. No legacy IDs are used as targets for native writes.
 extension API {
@@ -146,12 +177,11 @@ struct LegacyBrowser: View {
                                 Badge(title: row.isEnabled ? "On" : "Off", tone: row.isEnabled ? .lime : .dim)
                                 }
                                 HStack {
-                                Button("Open") {
-                                    ui.console(
-                                        ConsoleRoute.legacy(row, interfaces: model.rows[.interfaces] ?? []),
-                                        match: row.firstValue("description"))
-                                }.buttonStyle(Quiet())
-                                Button("Copy to draft") { ui.edit(EditRequest(legacySource: row)) }.buttonStyle(Quiet())
+                                    Button("Open") {
+                                        ui.openLegacyRule(row, interfaces: model.rows[.interfaces] ?? [])
+                                    }.buttonStyle(Quiet())
+                                    Button("Copy to draft") { ui.edit(EditRequest(legacySource: row)) }.buttonStyle(
+                                        Quiet()).disabled(model.editRestriction(.rule) != nil)
                                 }
                             }.padding(.vertical, 6)
                         }
@@ -159,6 +189,7 @@ struct LegacyBrowser: View {
                 }.listStyle(.inset).scrollContentBackground(Touch.on ? .hidden : .automatic).clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }.padding(Touch.size(22, 16)).sheetFrame(650, 530).sheetSurface()
+            .modifier(LegacyRuleConfirmation(ui: ui, model: model, inSheet: true))
             .sheetBar("Copy a legacy rule") { ui.sheet = nil }
             .task {
                 defer { busy = false }

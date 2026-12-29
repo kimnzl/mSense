@@ -93,6 +93,7 @@ enum Sheet: Identifiable {
     var interface = ""
     var decision = ""
     var logFilter = ""
+    var pendingLegacyRule: Row?
     var consolePath: String = "/"
     var findRule = ""
     @ObservationIgnored var migrationIndex: Int?
@@ -293,6 +294,7 @@ struct Dashboard: View {
                 }
             }.environment(ui).environment(model).environment(assistant).environment(\.handset, phone).tint(Color.accent)
         }
+        .modifier(LegacyRuleConfirmation(ui: ui, model: model, inSheet: false))
         .modifier(Remembers(assistant: assistant, model: model))
         .onChange(of: phone, initial: true) { settle() }
         .onChange(of: ui.sheet == nil) { settle() }
@@ -384,6 +386,7 @@ extension Dashboard {
     }
     /// Another firewall: back to the start. Pairing stays open, as it brought the firewall and still has to say so.
     func startOver() {
+        ui.pendingLegacyRule = nil
         let (sheet, assistant) = (ui.sheet, ui.assistant)
         ui.go(ui.landing ?? .overview)
         ui.landing = nil

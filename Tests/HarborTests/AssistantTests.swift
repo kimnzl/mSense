@@ -79,6 +79,44 @@ import XCTest
         XCTAssertEqual(model.history.count, 6)
     }
 
+    func testProtectedLANRulesAreReadOnlyForAI() async throws {
+        let model = Monitor()
+        let assistant = Assistant()
+        let refs = AIRefs()
+        for rule in DefaultLANRule.allCases {
+            model.rows[.rules]?[0]["description"] = rule.rawValue
+            let context = try AIContext.data(model, refs: refs, forms: [:], extra: [])
+            XCTAssertTrue(context.contains("lose access to your firewall"))
+            for kind in ["enable", "disable", "edit", "delete"] {
+                let change = AIReply.Action(kind: kind, target: "rule", id: "rule-1",
+                    fields: [.init(name: "description", value: "Rename")], reason: "")
+                XCTAssertThrowsError(try Proposal.make(change, refs: refs, model: model)) {
+                    XCTAssertEqual($0.localizedDescription, rule.aiRefusal)
+                }
+            }
+            let response = try reply([action("disable", "rule", id: "rule-1")])
+            assistant.answer = { _, _ in response }
+            assistant.send("Disable it", provider: .claude, model: model, page: "Firewall Rules")
+            try await finish(assistant)
+            let answer = try XCTUnwrap(assistant.messages.last)
+            XCTAssertTrue(answer.proposals.isEmpty)
+            XCTAssertEqual(answer.left, [rule.aiRefusal])
+            XCTAssertEqual(model.history.first?.details, rule.aiRefusal)
+            XCTAssertEqual(model.history.first?.success, false)
+
+            let old = EditRequest(intent: .remove, row: Demo.rules[0])
+            XCTAssertEqual(model.protectedLANRule(for: old), rule)
+            let ui = Workspace()
+            Proposal(step: .change(old), reason: "Saved suggestion").open(ui)
+            guard case .edit(let saved) = ui.sheet else { return XCTFail("Missing editor request") }
+            XCTAssertNotNil(saved.proposed)
+            do {
+                _ = try await model.prepare(saved)
+                XCTFail("Opened a protected rule from a saved proposal")
+            } catch { XCTAssertEqual(error.localizedDescription, rule.aiRefusal) }
+        }
+    }
+
     func testOnlyKnownRecordsCanBeChanged() throws {
         let model = Monitor()
         let refs = AIRefs()

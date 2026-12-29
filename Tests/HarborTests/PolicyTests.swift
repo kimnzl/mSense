@@ -15,7 +15,7 @@ private actor ApplianceDouble {
     var payload: Row = [:]
     init(fail: Failure = .none) { self.fail = fail }
     nonisolated func client() -> PolicyClient { PolicyClient { try await self.handle($0, $1) } }
-    func concurrentChange() { records[Demo.uuid(1)]?["description"] = "Someone else's edit" }
+    func concurrentChange(_ title: String = "Someone else's edit") { records[Demo.uuid(1)]?["description"] = title }
     func object(_ row: Row) -> Object {
         var fields: Object = row
         fields["uuid"] = nil
@@ -102,6 +102,46 @@ private actor ApplianceDouble {
 }
 
 final class PolicyTests: XCTestCase {
+    func testDefaultLANRuleProtection() async throws {
+        XCTAssertEqual(["descr": "  default ALLOW LAN  to any rule  "].defaultLANRule, .ipv4)
+        XCTAssertEqual(["label": "Default allow LAN IPv6 to any rule"].defaultLANRule, .ipv6)
+        XCTAssertNil(["description": "Default allow LAN to any rule copy"].defaultLANRule)
+        for rule in DefaultLANRule.allCases {
+            let appliance = ApplianceDouble()
+            let client = appliance.client()
+            let row = Demo.rules[0]
+            // The list and a saved suggestion can both predate the protected name.
+            await appliance.concurrentChange(rule.rawValue)
+            for intent in [Intent.edit, .disable, .remove, .log] {
+                var change = try await client.prepare(EditRequest(intent: intent, row: row))
+                if intent == .edit { change.fields["description"] = "Renamed" }
+                XCTAssertEqual(change.protectedLANRule, rule)
+                for timed in [false, true] {
+                    do {
+                        _ = try await client.commit(change, timed: timed)
+                        XCTFail("Changed a protected rule without confirmation")
+                    } catch { XCTAssertEqual(error.localizedDescription, rule.warning) }
+                }
+            }
+            do {
+                _ = try await client.prepare(EditRequest(intent: .disable, row: row, proposed: "Old suggestion"))
+                XCTFail("Accepted a stale AI action")
+            } catch { XCTAssertEqual(error.localizedDescription, rule.aiRefusal) }
+            let calls = await appliance.requests
+            XCTAssertFalse(calls.contains { $0.hasPrefix("POST") })
+
+            let copy = try await client.prepare(EditRequest(intent: .duplicate, row: row))
+            XCTAssertNil(copy.protectedLANRule)
+            let disable = try await client.prepare(EditRequest(intent: .disable, row: row))
+            _ = try await client.commit(disable, timed: false, lockoutConfirmed: true)
+            var disabled = row
+            disabled["enabled"] = "0"
+            let enable = try await client.prepare(EditRequest(intent: .enable, row: disabled))
+            XCTAssertEqual(enable.protectedLANRule, rule)
+            _ = try await client.commit(enable, timed: true, lockoutConfirmed: true)
+        }
+    }
+
     func testCreateAndKeep() async throws {
         let appliance = ApplianceDouble()
         let client = appliance.client()
@@ -423,6 +463,23 @@ extension PolicyTests {
                     kind.applyPath, kind.root + "/get" + kind.noun + "/" + id,
                 ])
         }
+    }
+
+    func testLANBlockWarningChecksFamilyAndOrder() async throws {
+        let allow = ["uuid": Demo.uuid(99), "description": DefaultLANRule.ipv4.rawValue,
+                     "action": "pass", "interface": "lan", "quick": "1", "direction": "in",
+                     "ipprotocol": "inet", "sequence": "2", "enabled": "1", "protocol": "any",
+                     "source_net": "lan", "destination_net": "any"]
+        let fake = ResourceDouble(kind: .rule, record: allow)
+        let client = PolicyClient { try await fake.process($0, $1) }
+        var change = try await client.prepare(EditRequest())
+        change.fields["action"] = "block"
+        XCTAssertNotNil(change.orderWarning(among: [allow]))
+        change.fields["sequence"] = "1"
+        XCTAssertNil(change.orderWarning(among: [allow]))
+        change.fields["sequence"] = "3"
+        change.fields["ipprotocol"] = "inet6"
+        XCTAssertNil(change.orderWarning(among: [allow]))
     }
 
     func testValidationForRuleFamiliesAndAliases() async throws {

@@ -114,6 +114,7 @@ struct Proposal: Identifiable, Codable {
             guard let row = refs.row(action.id, in: resource.section, model: model) else {
                 throw Problem("A change to a \(resource.rawValue) that doesn’t exist was left out.")
             }
+            if resource == .rule, let rule = row.defaultLANRule { throw Problem(rule.aiRefusal) }
             guard resource.editable(row) else {
                 throw Problem("“\(resource.title(row))” can only be changed in the OPNsense console.")
             }
