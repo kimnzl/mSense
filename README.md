@@ -394,6 +394,7 @@ Widgets and alerts read the firewall directly, without a server in between. So t
 - The address, key and secret are stored in the Keychain of your device. They are not synced. Only pairing copies them, straight from your Mac to your iPhone or iPad, encrypted.
 - Away from home, connect through a VPN. Do not open the firewall's web interface to the internet.
 - mSense talks to your firewall, and to an AI only if you set one up and ask it something. It has no accounts, analytics or servers of its own.
+- **Forget firewall** deletes that firewall’s saved change history and AI conversations. Change history may include network addresses, configuration values and error messages.
 - Ask AI conversations are saved on the device where you asked, until you delete them.
 - It requires HTTPS and refuses redirects.
 - The OPNsense console inside the app has its own sign-in. **End session** clears it from the app. Sign out in OPNsense to end it on the firewall too.
@@ -402,6 +403,8 @@ Widgets and alerts read the firewall directly, without a server in between. So t
 - Never put a key file, configuration backup or real log in a GitHub issue.
 
 ## Troubleshooting
+
+In **Change History**, select **AI only** and filter by **Failed** or **Unconfirmed**. Search terms match across the title, stage, result and details. For example, enter `save 500` to find saves with HTTP 500 errors.
 
 | Problem | What to do |
 | --- | --- |

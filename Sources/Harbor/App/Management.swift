@@ -108,32 +108,84 @@ struct SystemView: View {
         }.padding(.vertical, 2).panel(0)
     }
 }
+struct HistoryFilter {
+    enum Outcome: String, CaseIterable {
+        case all = "All results", failed = "Failed", unconfirmed = "Unconfirmed", succeeded = "Succeeded"
+    }
+    var query = ""
+    var outcome = Outcome.all
+    var aiOnly = false
+
+    func matches(_ entry: HistoryEntry) -> Bool {
+        guard !aiOnly || entry.ai, outcome == .all || entry.status == outcome.rawValue else { return false }
+        let text = [entry.title, entry.stage, entry.details, entry.status].joined(separator: " ")
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { text.localizedStandardContains(String($0)) }
+    }
+}
+
 struct ActivityView: View {
+    @State private var filter = HistoryFilter()
     @Environment(Monitor.self) var model
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
+            if !model.historyIssue.isEmpty {
+                Notice(message: model.historyIssue, tint: .amber)
+            }
             if model.history.isEmpty {
                 EmptyCard(
                     image: "list.bullet.clipboard", title: "No changes yet",
                     hint:
-                        "Native rule, service and configuration actions appear here for this session. The web console keeps its own history."
+                        "The last 200 changes and AI action results for this firewall are saved on this device. The web console keeps its own history."
                 )
             }
-            ForEach(model.history) { entry in
-                if entry.id != model.history.first?.id { Divider() }
+            let entries = model.history.filter(filter.matches)
+            if !model.history.isEmpty {
+                TextField("Search changes and details", text: $filter.query)
+                    .textFieldStyle(.roundedBorder)
+                Adaptive {
+                    Picker("Result", selection: $filter.outcome) {
+                        ForEach(HistoryFilter.Outcome.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden().fixedSize()
+                    Toggle("AI only", isOn: $filter.aiOnly).checkStyle().fixedSize()
+                    Spacer()
+                    Text("\(entries.count) of \(model.history.count)").smallText()
+                    if filter.aiOnly || filter.outcome != .all || !filter.query.isEmpty {
+                        Button("Clear filters") { filter = HistoryFilter() }.buttonStyle(.borderless)
+                    }
+                }
+                if entries.isEmpty {
+                    EmptyCard(image: "magnifyingglass", title: "No matching changes",
+                              hint: "Try a different search or clear the filters.")
+                }
+            }
+            ForEach(entries) { entry in
+                Divider()
                 HStack(alignment: .top, spacing: 14) {
                     IconBox(
                         name: entry.success ? "checkmark" : "exclamationmark.triangle",
                         tint: entry.success ? .lime : .amber)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(entry.title).fontWeight(.semibold)
-                        Text(entry.details).smallText().textSelection(.enabled)
+                        HStack {
+                            Text(entry.title).fontWeight(.semibold).textSelection(.enabled)
+                            if entry.ai { Badge(title: "AI", icon: "sparkles") }
+                        }
+                        DisclosureGroup("Details") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                if !entry.stage.isEmpty { Text(entry.stage).fontWeight(.medium) }
+                                Text(entry.details).smallText().textSelection(.enabled)
+                                Button("Copy details", systemImage: "doc.on.doc") { Clipboard.copy(entry.diagnostic) }
+                                    .buttonStyle(.borderless)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                        }
                     }
                     Spacer()
-                    Text(entry.date.formatted(date: .omitted, time: .standard)).smallText()
+                    VStack(alignment: .trailing, spacing: 6) {
+                        Badge(title: entry.status, tone: entry.success ? .lime : .amber)
+                        Text(entry.date.formatted(date: .abbreviated, time: .standard)).smallText()
+                    }.fixedSize()
                 }
             }
-        }.panel()
+        }.panel().onChange(of: model.address) { filter = HistoryFilter() }
     }
 }
 

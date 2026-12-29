@@ -233,7 +233,9 @@ extension Monitor {
     private func end(_ phase: FirmwareRun.Phase) {
         run?.phase = phase
         updating = false
-        if case .failed(let reason) = phase { history.insert(HistoryEntry(title: "Update problem", details: reason, success: false), at: 0) }
+        if case .failed(let reason) = phase {
+            logFailure("Update problem", stage: "Firmware update", reason: reason, ai: false)
+        }
     }
     /// The same steps in the demo, without a firewall.
     private func pretend(_ info: FirmwareInfo) async {

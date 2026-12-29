@@ -303,7 +303,7 @@ struct ConnectionSheet: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("Its address, key and secret are removed from this device’s Keychain, and its Ask AI conversations are deleted.")
+                Text("Its address, key and secret are removed from this device’s Keychain, and its Ask AI conversations and change history are deleted.")
             }
     }
     private func clear(_ new: Profile) {

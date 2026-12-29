@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Change History** keeps the latest 200 results per firewall on this device, with separate demo history. Search by stage, filter by outcome or AI actions, and copy details. **Forget firewall** also clears its history.
 - A [local Docker lab](Tests/Lab/README.md) supports opt-in API and traffic tests across four OPNsense releases.
 
 ### Changed

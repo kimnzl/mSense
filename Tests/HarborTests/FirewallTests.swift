@@ -66,6 +66,10 @@ import XCTest
         XCTAssertEqual(model.notice, "")
         await model.open("127.0.0.1:1")
         XCTAssertEqual(model.history.map(\.title), ["Changed at home"])
+        model.tryDemo()
+        XCTAssertTrue(model.history.isEmpty)
+        await model.returnFromDemo()
+        XCTAssertEqual(model.history.map(\.title), ["Changed at home"])
         await model.open("unknown")
         XCTAssertEqual(model.profile.title, "Home")
     }

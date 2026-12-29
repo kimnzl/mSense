@@ -44,12 +44,35 @@ struct Sample: Identifiable {
     @ObservationIgnored private var histories: [Profile.ID: [HistoryEntry]] = [:]
     var live = false
     var previewMode = false
-    @ObservationIgnored private var savedHistory: [HistoryEntry] = []
+    @ObservationIgnored private let historyRoot: URL?
+    @ObservationIgnored private var historyStore: ChangeHistoryStore?
+    private(set) var historyIssue = ""
+
+    init(historyRoot: URL? = nil) {
+        self.historyRoot = historyRoot
+        openHistory()
+    }
+
+    func openHistory() {
+        history = []
+        historyIssue = ""
+        historyStore = nil
+        guard let historyRoot else { return }
+        let store = ChangeHistoryStore(address, in: historyRoot)
+        do {
+            history = try store.load()
+            historyStore = store
+        } catch {
+            // Don't overwrite an unreadable file with a fresh history.
+            historyIssue = "Couldn’t read saved history. New entries are temporary. " + error.localizedDescription
+        }
+    }
+
     @ObservationIgnored private var savedProfile: Profile?
     func tryDemo() {
         guard live, !busy, !writing else { return }
+        if historyRoot == nil { histories[profile.id] = history }
         savedProfile = profile
-        savedHistory = history
         previewMode = true
         loadDemo()
     }
@@ -57,14 +80,8 @@ struct Sample: Identifiable {
         guard let p = savedProfile, previewMode, !busy, !writing else { return }
         previewMode = false
         savedProfile = nil
-        generation = UUID()
-        profile = p
-        clearReadings()
-        live = true
-        history = savedHistory
-        savedHistory = []
-        notice = ""
-        await refresh()
+        enter(p)
+        await settleIn()
     }
     /// A full reading is under way.
     var busy = false
@@ -109,7 +126,7 @@ struct Sample: Identifiable {
             resource: resource, version: firmware, apiVersion: profile.apiVersion,
             detected: APICompatibilityCache.shared.version(for: profile.address))
     }
-    var history: [HistoryEntry] = []
+    private(set) var history: [HistoryEntry] = []
     var writing = false { didSet { if oldValue && !writing { wrote = Date() } } }
     /// Readings that began before the last change are out of date.
     @ObservationIgnored private var wrote = Date.distantPast
@@ -228,6 +245,7 @@ struct Sample: Identifiable {
                 profile = p
                 clearReadings()
                 live = true
+                openHistory()
                 await refresh()
             }
         } catch { self.error = error.localizedDescription }
@@ -262,11 +280,12 @@ struct Sample: Identifiable {
     }
     /// Everything on screen belongs to one firewall, so all of it goes at once.
     private func enter(_ next: Profile) {
-        if live { histories[profile.id] = history }
+        if live && historyRoot == nil { histories[profile.id] = history }
         clearReadings()
         profile = next
         live = true
-        history = histories[next.id] ?? []
+        openHistory()
+        if historyRoot == nil { history = histories[next.id] ?? [] }
         notice = ""
         error = ""
         observed = ""
@@ -307,6 +326,12 @@ struct Sample: Identifiable {
             histories[id] = nil
             Shelf.clear(item.address)
             ChatStore(item.address).erase()
+            defer {
+                if let historyRoot {
+                    do { try ChangeHistoryStore(item.address, in: historyRoot).erase() }
+                    catch { self.error = "Couldn’t remove saved change history. " + error.localizedDescription }
+                }
+            }
             UserDefaults.standard.removeObject(forKey: Self.lastCheck(id))
             guard live, id == profile.id else { return }
             guard let next = list.first else { return loadDemo() }
@@ -333,7 +358,7 @@ struct Sample: Identifiable {
         samples = Demo.samples()
         selected = "igb0"
         firmware = "26.1 · Demo"
-        history = []
+        openHistory()
         lastRead = [:]
         notice = ""
         issues = [:]
@@ -673,10 +698,27 @@ struct Sample: Identifiable {
     var shaperIssue = ""
     /// Changes that were applied and kept, by the request that opened them.
     var completed: Set<UUID> = []
-    func report(_ title: String, _ details: String, ok: Bool = true) {
-        history.insert(HistoryEntry(title: title, details: details, success: ok), at: 0)
-        history = Array(history.prefix(200))
+    func report(_ title: String, _ details: String, ok: Bool = true, ai: Bool = false, stage: String = "") {
+        logHistory(HistoryEntry(title: title, details: details, success: ok, ai: ai, stage: stage))
         notice = title
+    }
+
+    // Failures already appear in the editor or chat. Keep them without replacing the current notice.
+    func logFailure(_ title: String, stage: String, reason: String, ai: Bool, unconfirmed: Bool = false) {
+        logHistory(HistoryEntry(
+            title: title, details: reason, success: false, ai: ai, stage: stage, unconfirmed: unconfirmed))
+    }
+
+    private func logHistory(_ entry: HistoryEntry) {
+        history.insert(entry, at: 0)
+        history = Array(history.prefix(ChangeHistoryStore.limit))
+        guard let historyStore else { return }
+        do {
+            try historyStore.save(history)
+            historyIssue = ""
+        } catch {
+            historyIssue = "Couldn’t save change history. " + error.localizedDescription
+        }
     }
 
     func prepare(_ request: EditRequest) async throws -> Change {
@@ -721,12 +763,25 @@ struct Sample: Identifiable {
     }
 }
 
-struct HistoryEntry: Identifiable {
-    let id = UUID()
-    let date = Date()
+struct HistoryEntry: Identifiable, Codable {
+    private(set) var id = UUID()
+    private(set) var date = Date()
     let title: String
     let details: String
     let success: Bool
+    var ai = false
+    var stage = ""
+    var unconfirmed = false
+
+    var status: String { unconfirmed ? "Unconfirmed" : success ? "Succeeded" : "Failed" }
+    var diagnostic: String {
+        [date.formatted(date: .numeric, time: .standard), (ai ? "AI · " : "") + title, status, stage, details]
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+}
+
+extension EditRequest {
+    var operation: String { intent.rawValue + " " + resource.rawValue }
 }
 
 private struct SectionResult: Sendable {

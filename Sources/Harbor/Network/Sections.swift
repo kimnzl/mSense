@@ -92,7 +92,7 @@ enum SectionID: String, CaseIterable, Identifiable, Sendable, Codable {
         case .services: return "Background services"
         case .tunnels: return "WireGuard and OpenVPN"
         case .system: return "Appliance and software"
-        case .activity: return "This session in mSense"
+        case .activity: return "Recent actions on this device"
         case .console: return "Full management interface"
         }
     }

@@ -4,7 +4,7 @@ import SwiftUI
     #if os(macOS)
     @NSApplicationDelegateAdaptor(MacDelegate.self) private var delegate
     #endif
-    @State private var model = Monitor()
+    @State private var model = Monitor(historyRoot: ChangeHistoryStore.root)
     @State private var ui = Workspace()
     @AppStorage("showHarborMenu") private var menu = false
     #if os(iOS)

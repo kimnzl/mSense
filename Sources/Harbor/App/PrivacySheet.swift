@@ -3,11 +3,11 @@ import SwiftUI
 // Written by AppStore/pages.py, which also makes the web page. Change the text there.
 struct PrivacySheet: View {
     @Environment(Workspace.self) private var ui
-    static let updated = "28 December 2026"
+    static let updated = "29 December 2026"
     static let intro = "mSense does not collect any data. It is a remote control for your own OPNsense firewall. There is no mSense account and no mSense server, and the developer receives none of your data."
     static let parts: [(title: String, text: String)] = [
         ("What stays on your device",
-            "Your firewall’s address, API key and secret are kept in the Keychain of your device. Settings and Ask AI conversations are kept in the app’s own storage, with up to 100 conversations for each firewall. Conversations are left out of device backups."),
+            "Your firewall’s address, API key and secret are kept in the Keychain of your device. Settings and Ask AI conversations are kept in the app’s own storage, with up to 100 conversations for each firewall. The latest 200 change results per firewall can include network addresses, configuration values and errors. Change history and conversations are left out of device backups."),
         ("Your firewall",
             "The app talks directly to the firewall you enter. It reads its state, and changes settings only when you confirm a change. Opening the OPNsense Console shows your firewall’s own web interface."),
         ("Widgets and alerts",
@@ -21,7 +21,7 @@ struct PrivacySheet: View {
         ("No data collection, no tracking",
             "The app has no analytics, no advertising and no third-party code. If you choose to share diagnostics with developers in your device’s settings, Apple may send the developer anonymous crash reports."),
         ("Deleting your data",
-            "Forget firewall in Settings deletes the saved login, the state kept for widgets and alerts, and the conversations about that firewall. Remove Mac in Ask AI deletes the pairing. You can delete single conversations at any time. To stop using an AI, choose another one or stop asking questions: nothing is sent without a question. To delete what an AI provider has already received, contact that provider."),
+            "Forget firewall in Settings deletes the saved login, the state kept for widgets and alerts, change history and the conversations about that firewall. Remove Mac in Ask AI deletes the pairing. You can delete single conversations at any time. To stop using an AI, choose another one or stop asking questions: nothing is sent without a question. To delete what an AI provider has already received, contact that provider."),
         ("Contact",
             "Ask privacy questions through the mSense support page. If this policy changes, the new version appears here with a new date."),
     ]

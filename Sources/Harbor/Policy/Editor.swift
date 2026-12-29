@@ -280,9 +280,10 @@ struct Editor: View {
             revision = failure.revision
             started = failure.revision == nil ? nil : failure.started
             self.error = failure.message + " Check for pending settings before retrying."
-            model.history.insert(
-                HistoryEntry(title: title + " · Unconfirmed", details: change.title, success: false), at: 0)
-        } catch { self.error = error.localizedDescription }
+            model.logFailure(title, stage: failure.stage, reason: self.error, ai: request.proposed != nil, unconfirmed: true)
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
     func keep() async {
         guard !busy, let change, let started, Date().timeIntervalSince(started) < 55 else { return }
@@ -357,7 +358,8 @@ struct Editor: View {
                     + error.localizedDescription
             }
         }
-        model.history.insert(HistoryEntry(title: "Confirmation expired", details: change.title, success: false), at: 0)
+        model.logFailure(title, stage: "Confirmation expired", reason: error.isEmpty ? "Previous rules restored." : error,
+            ai: request.proposed != nil, unconfirmed: !error.isEmpty)
     }
     func finish(_ outcome: String) async {
         guard let change else { return }
