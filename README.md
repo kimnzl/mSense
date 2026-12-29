@@ -174,6 +174,8 @@ Give the user only the privileges you need:
 | Configuration history | `Diagnostics: Configuration History` |
 | Legacy rules and the guided move | `All pages` |
 
+**If mSense should be able to save changes**, check that the API user does not have `System: Deny config write`. With this privilege, mSense can still read rules, but saving a change such as renaming a rule or disabling a port forward can return HTTP 500.
+
 Most of these allow changes as well as reading. To make mSense read-only, also add `System: Deny config write`. This stops configuration changes, but not actions such as restarting a service or installing an update, so leave out `Status: Services` and `System: Firmware` too.
 
 `All pages` gives full control of the firewall. Use it only if you need it, and remove it afterwards.

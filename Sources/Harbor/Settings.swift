@@ -38,6 +38,7 @@ struct ConnectionSheet: View {
     var model: Monitor
     @State var draft: Profile
     @State private var forgetting: Profile?
+    @State private var showAccess = false
     @State private var importing = false
     @Environment(Workspace.self) private var ui: Workspace?
     @AppStorage("aiProvider") private var ai = ""
@@ -69,6 +70,7 @@ struct ConnectionSheet: View {
                     Text(model.live ? "OPNsense " + model.firmware : "Connect your first firewall").smallText()
                 }
                 Spacer()
+                if model.live { Button("API access", systemImage: "key") { showAccess = true }.buttonStyle(Quiet()) }
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(Quiet())
             } }
             if Touch.on || !adding { PairCard { ui?.sheet = .pairing } }
@@ -83,6 +85,9 @@ struct ConnectionSheet: View {
                 }.panel()
             } else {
                 if model.live && !adding {
+                    if Touch.on {
+                        Button("API access", systemImage: "key") { showAccess = true }.buttonStyle(Quiet())
+                    }
                     FirewallList {
                         clear(Profile())
                         ui?.adding = true
@@ -132,6 +137,8 @@ struct ConnectionSheet: View {
                             }.labelsHidden()
                         }
                     }
+                    Toggle("Read-only mode · Show AI suggestions without applying changes", isOn: $draft.readOnly)
+                        .help("Enable for accounts with System: Deny config write. Also blocks service actions and updates in mSense.")
                     if !info.isEmpty { Text(info).smallText() }
                     if !issue.isEmpty || !model.error.isEmpty {
                         Text(issue.isEmpty ? model.error : issue).foregroundStyle(Color.coral).textSelection(.enabled)
@@ -269,6 +276,12 @@ struct ConnectionSheet: View {
                 }
             }.panel()
         }.switches().sheetFit(545, padding: 23, height: 840, grows: true)
+            .sheet(isPresented: $showAccess) {
+                VStack {
+                    ScrollView { APICheckPanel().environment(model) }
+                    Button("Done") { showAccess = false }.keyboardShortcut(.cancelAction)
+                }.padding(18).sheetFrame(540, screenHeight(400, 680, margin: 120))
+            }
             // The page can be kept after closing, so it follows a firewall that was forgotten or came from the Mac.
             .onChange(of: model.profile.login) { draft = model.profile }
             .onAppear { if adding { clear(Profile()) } }

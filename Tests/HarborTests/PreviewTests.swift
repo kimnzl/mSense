@@ -44,6 +44,16 @@ import XCTest
         try draw(page, "home", 1210, 780)
         try draw(page, "dark", 1190, 812, dark: true)
         try draw(ConnectionSheet(model: m, draft: m.profile), "settings", 545, 600, dark: true)
+        let access = Monitor()
+        access.live = true
+        access.profile.readOnly = true
+        access.permissions.checked = Date()
+        for kind in Resource.allCases {
+            let error = kind == .alias ? API.accessDenied(for: "firewall/alias/getItem") : nil
+            access.permissions.record(APICheck(resource: kind, result: AccessResult(error, path: kind.section.path)))
+        }
+        try draw(ConnectionSheet(model: access, draft: access.profile).environment(access).environment(ui), "connected-settings", 545, 1010, dark: true)
+        try draw(APICheckPanel().environment(access), "api-access", 510, 700, dark: true)
         let add = try await m.prepare(EditRequest())
         try draw(
             Editor(request: EditRequest(), change: add).environment(m).environment(ui), "create", 730, 730)

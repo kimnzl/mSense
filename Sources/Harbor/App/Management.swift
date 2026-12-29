@@ -79,6 +79,8 @@ struct SystemView: View {
         VStack(alignment: .leading, spacing: 16) {
             Appliance(full: true).panel()
             UpdateBanner()
+            if model.live { APICheckPanel() }
+
             lines
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: narrow ? 2 : 4), spacing: 10) {
                 Button("Updates", systemImage: "shippingbox") { ui.sheet = .firmware }.buttonStyle(Quiet())
@@ -231,13 +233,13 @@ struct ServiceSheet: View {
                 }
                 Button(action.rawValue.capitalized) { Task { await run() } }.buttonStyle(
                     Primary(danger: action != .start)
-                ).disabled(!message.isEmpty)
+                ).disabled(!message.isEmpty || model.readOnly || model.pageBlocked(.services))
             }
         }.sheetFit(450, padding: 24, short: true).sheetBar(title + "?", model.address, closable: !busy) { ui.sheet = nil }
             .disabled(busy).interactiveDismissDisabled(busy)
     }
     func run() async {
-        guard !model.writing && !busy else { return }
+        guard !model.writing && !busy && !model.readOnly && !model.pageBlocked(.services) else { return }
         model.syncMigrationStatus()
         guard !model.migrationPending else { ui.sheet = .migration; return }
         busy = true
