@@ -6,6 +6,12 @@ struct Review: View {
     let timed: Bool
     @Binding var confirmed: Bool
     @Environment(\.narrow) private var narrow
+    private func value(_ key: String, in row: Row) -> String {
+        if change.resource == .forward && key == "disabled" {
+            return row.isEnabled ? "Enabled" : "Disabled"
+        }
+        return change.schema.label(key, row[key] ?? "")
+    }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -67,14 +73,15 @@ struct Review: View {
                             Text("Proposed").frame(maxWidth: .infinity, alignment: .leading)
                         }.eyebrow() }
                         ForEach(change.displayKeys, id: \.self) { key in
+                            let state = change.resource == .forward && key == "disabled"
                             if !narrow || key != change.displayKeys.first { Divider() }
                             if narrow {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(FormSchema.title(key, in: change.resource)).smallText()
-                                    let new = change.schema.label(key, change.fields[key] ?? "")
+                                    Text(state ? "State" : FormSchema.title(key, in: change.resource)).smallText()
+                                    let new = value(key, in: change.fields)
                                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                                         if !change.intent.creating {
-                                            let old = change.schema.label(key, change.original[key] ?? "")
+                                            let old = value(key, in: change.original)
                                             Text(old.isEmpty ? "Empty" : old).foregroundStyle(Color.dim)
                                             Image(systemName: "arrow.right").font(.caption.weight(.bold)).foregroundStyle(Color.dim)
                                         }
@@ -82,13 +89,13 @@ struct Review: View {
                                     }
                                 }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                             } else { HStack(alignment: .top) {
-                                Text(FormSchema.title(key, in: change.resource)).foregroundStyle(Color.dim).frame(
+                                Text(state ? "State" : FormSchema.title(key, in: change.resource)).foregroundStyle(Color.dim).frame(
                                     width: 154, alignment: .leading)
                                 if !change.intent.creating {
-                                    Text(change.schema.label(key, change.original[key] ?? "")).frame(
+                                    Text(value(key, in: change.original)).frame(
                                         maxWidth: .infinity, alignment: .leading)
                                 }
-                                Text(change.schema.label(key, change.fields[key] ?? "")).foregroundStyle(Color.accent)
+                                Text(value(key, in: change.fields)).foregroundStyle(Color.accent)
                                     .fontWeight(.medium).frame(maxWidth: .infinity, alignment: .leading)
                             }.textSelection(.enabled) }
                         }

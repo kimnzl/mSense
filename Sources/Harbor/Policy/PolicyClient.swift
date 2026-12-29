@@ -70,10 +70,6 @@ struct PolicyClient: Sendable {
         }
         let id = intent == .add ? nil : request.row["uuid"]
         let existing = try await read(kind, uuid: id)
-        if id != nil && (intent == .disable || intent == .enable) && existing.values.isEnabled != request.row.isEnabled
-        {
-            throw Problem("The enabled state changed. Refresh before changing it again.")
-        }
         var schema = existing
         if intent == .duplicate { schema = try await read(kind) }
         if kind == .rule && !intent.direct {
@@ -97,6 +93,9 @@ struct PolicyClient: Sendable {
     static func makeChange(_ request: EditRequest, schema: FormSchema, original: Row) throws -> Change {
         let kind = request.resource
         let intent = request.intent
+        if kind == .forward, request.seed.keys.contains(where: { ["source.address", "destination.address"].contains($0) }) {
+            throw Problem("Use the source or destination network field for a port forward address.")
+        }
         var fields = original
         if intent.creating {
             fields[kind.enabledKey] = kind == .forward ? "1" : "0"
@@ -127,7 +126,18 @@ struct PolicyClient: Sendable {
             original: original, fields: fields, listedLANRule: request.row.defaultLANRule)
         // A saved AI suggestion can predate a rename on the firewall.
         if request.proposed != nil, let rule = change.protectedLANRule { throw Problem(rule.aiRefusal) }
+        try checkState(change, current: original)
+        if intent.requestedEnabled != nil && request.row.isEnabled != original.isEnabled {
+            throw Problem("The enabled state changed. Refresh before changing it again.")
+        }
         return change
+    }
+
+    private static func checkState(_ change: Change, current: Row) throws {
+        if let enabled = change.intent.requestedEnabled, current.isEnabled == enabled {
+            let state = enabled ? "enabled" : "disabled"
+            throw Problem("“\(change.resource.title(current))” is already \(state) in the saved configuration. No change was sent.")
+        }
     }
 
     static func usesTimer(
@@ -191,9 +201,12 @@ struct PolicyClient: Sendable {
         if change.intent == .remove {
             response = try await post(path + "del" + kind.noun + "/" + id)
             guard Self.status(response) == "deleted" else { throw Problem("Deletion was not confirmed.") }
-        } else if kind == .rule && [.disable, .enable].contains(change.intent) {
-            let enabled = change.intent == .enable
-            response = try await post(path + "toggleRule/" + id + (enabled ? "/1" : "/0"))
+        } else if [.rule, .forward, .outbound].contains(kind), change.payload.count == 1,
+            let value = change.payload[kind.enabledKey], ["0", "1"].contains(value), !change.intent.creating
+        {
+            // Destination NAT takes a disabled flag. Filter rules take an enabled flag.
+            let enabled = value == (kind == .forward ? "0" : "1")
+            response = try await post(path + "toggleRule/" + id + "/" + value)
             guard Self.status(response) == (enabled ? "enabled" : "disabled") else {
                 throw Problem("Rule state change was not confirmed.")
             }
@@ -299,6 +312,7 @@ struct PolicyClient: Sendable {
         if let issue = change.errors().first { throw Problem(issue) }
         if let id = change.uuid {
             let latest = try await read(change.resource, uuid: id)
+            try Self.checkState(change, current: latest.values)
             guard latest.values == change.original else {
                 throw Problem(
                     "This record changed while you were editing. Close the editor and reload before applying.")
@@ -312,6 +326,26 @@ struct PolicyClient: Sendable {
             throw CommitFailure(message: message, revision: revision, started: nil, permissionFailure: error)
         }
         let now = Date()
+        // D-NAT can acknowledge a save while dropping a restriction. Check the staged
+        // endpoints before reloading the filter, including unchanged fields on edits.
+        if change.resource == .forward && change.intent != .remove {
+            do {
+                let saved = try await read(.forward, uuid: savedID).values
+                let keys = ["interface", "ipprotocol", "protocol", "source.network", "source.port", "source.not",
+                            "destination.network", "destination.port", "destination.not", "target", "local-port",
+                            "pass", "nordr", "disabled"]
+                let expected = change.fields.filter { keys.contains($0.key) }
+                let mismatches = differingKeys(change, expected: expected, current: saved)
+                if !mismatches.isEmpty {
+                    throw Problem("Saved values differ for " + mismatches.sorted().map { FormSchema.title($0) }.joined(separator: ", ") + ".")
+                }
+            } catch {
+                throw CommitFailure(
+                    message: "Port forward saved but not applied. " + error.localizedDescription
+                        + " Check pending settings in the console before applying any changes.",
+                    revision: nil, started: nil, savedID: savedID, stage: "Verify before apply")
+            }
+        }
         var stage = "Apply"
         do {
             try await checked(change.resource.applyPath + (revision.map { "/" + $0 } ?? ""))

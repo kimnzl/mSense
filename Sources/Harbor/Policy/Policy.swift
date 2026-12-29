@@ -132,6 +132,14 @@ enum Resource: String, Sendable, CaseIterable, Codable {
             return [row["hostname"], row["domain"]].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ".")
         }
         if self == .alias { return row.field("name") }
+        if self == .forward && row.firstValue("description", "descr", "label").clean.isEmpty {
+            let source = [row.firstValue("%interface", "interface").uppercased(), row.firstValue("destination.port")]
+                .filter { !$0.isEmpty }.joined(separator: " ")
+            let target = [row.firstValue("target"), row.firstValue("local-port")].filter { !$0.isEmpty }
+                .joined(separator: " port ")
+            let route = [source, target].filter { !$0.isEmpty }.joined(separator: " → ")
+            return route.isEmpty ? "Port forward" : route
+        }
         return row.ruleTitle
     }
 }
@@ -155,6 +163,17 @@ struct FormSchema: Sendable {
         }
         many = Self.many(resource)
         read(content)
+        if resource == .forward {
+            // D-NAT uses .network for IP literals as well as network names. The .address
+            // placeholders are ignored on write, which can silently widen a match.
+            for side in ["source", "destination"] {
+                let key = side + ".address"
+                guard values.firstValue(key).isEmpty || values[key] == values[side + ".network"] else {
+                    throw Problem("This port forward uses a legacy address field. Edit it in the OPNsense console.")
+                }
+                values[key] = nil
+            }
+        }
         guard values[resource.enabledKey] != nil else {
             throw Problem("This record has a different format. Open it in the OPNsense console.")
         }
@@ -264,7 +283,9 @@ struct FormSchema: Sendable {
         resource == .blocklist ? open.union(["type"]) : multiple
     }
     static func title(_ field: String, in resource: Resource) -> String {
-        resource == .blocklist && field == "type" ? "Lists" : title(field)
+        if resource == .forward && field == "source.network" { return "Source address or network" }
+        if resource == .forward && field == "destination.network" { return "Destination address or network" }
+        return resource == .blocklist && field == "type" ? "Lists" : title(field)
     }
     static func title(_ field: String) -> String {
         let names = [

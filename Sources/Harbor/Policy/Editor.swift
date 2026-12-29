@@ -88,7 +88,7 @@ struct Editor: View {
                                 self.change?.fields[change.resource.enabledKey] =
                                     (change.resource == .forward ? !value : value) ? "1" : "0"
                             })
-                    ).toggleStyle(HarborSwitch())
+                    ).toggleStyle(HarborSwitch(greenWhenOn: true))
                 }
             }.padding(.horizontal, 24).padding(.vertical, 18)
             Divider() }

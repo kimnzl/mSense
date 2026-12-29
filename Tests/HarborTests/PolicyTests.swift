@@ -442,7 +442,7 @@ extension PolicyTests {
 
 extension PolicyTests {
     func testNonFilterCommandsRequireTheirOwnApplyEndpoint() async throws {
-        for kind in [Resource.alias, .host, .blocklist, .forward, .outbound] {
+        for kind in [Resource.alias, .host, .blocklist, .outbound] {
             let rows = try XCTUnwrap(Demo.rows[kind.section])
             let sample = rows.first ?? ["uuid": Demo.uuid(300), "description": "Ads", "enabled": "1", "type": "oisd0"]
             let id = try XCTUnwrap(sample["uuid"])
@@ -459,7 +459,8 @@ extension PolicyTests {
             XCTAssertEqual(
                 Array(calls.dropFirst()),
                 [
-                    kind.root + "/get" + kind.noun + "/" + id, kind.root + "/set" + kind.noun + "/" + id,
+                    kind.root + "/get" + kind.noun + "/" + id,
+                    kind == .outbound ? kind.root + "/toggleRule/" + id + "/0" : kind.root + "/set" + kind.noun + "/" + id,
                     kind.applyPath, kind.root + "/get" + kind.noun + "/" + id,
                 ])
         }
@@ -480,6 +481,85 @@ extension PolicyTests {
         change.fields["sequence"] = "3"
         change.fields["ipprotocol"] = "inet6"
         XCTAssertNil(change.orderWarning(among: [allow]))
+    }
+
+    func testPortForwardAddressFieldsAreVolatile() throws {
+        let ip = "192.0.2.1"
+        let schema = try FormSchema(
+            ["rule": ["disabled": "1", "source": ["address": ip, "network": ip]]], resource: .forward)
+        XCTAssertEqual(schema.values["source.network"], ip)
+        XCTAssertNil(schema.values["source.address"])
+        XCTAssertThrowsError(try FormSchema(
+            ["rule": ["disabled": "1", "source": ["address": ip, "network": ""]]], resource: .forward))
+        let request = EditRequest(resource: .forward, seed: ["source.address": ip])
+        XCTAssertThrowsError(try PolicyClient.makeChange(request, schema: schema, original: schema.values))
+    }
+
+    func testPortForwardLosingSourceRestrictionStopsBeforeApply() async throws {
+        let id = Demo.uuid(105)
+        let row = ["uuid": id, "disabled": "1", "interface": "wan", "destination.port": "8222",
+                   "source.network": "192.0.2.1", "target": "(self)", "local-port": "22"]
+        let fake = ResourceDouble(kind: .forward, record: row)
+        let client = PolicyClient { path, body in
+            let data = try await fake.process(path, body)
+            if path.contains("/toggleRule/") { await fake.dropSource() }
+            return data
+        }
+        let change = try await client.prepare(EditRequest(resource: .forward, intent: .enable, row: row))
+        do {
+            _ = try await client.commit(change, timed: false)
+            XCTFail("Applied a wider forward")
+        } catch let error as CommitFailure {
+            XCTAssertEqual(error.stage, "Verify before apply")
+            XCTAssertEqual(error.savedID, id)
+        }
+        let calls = await fake.calls
+        XCTAssertFalse(calls.contains(Resource.forward.applyPath))
+    }
+
+    func testPortForwardStateChanges() async throws {
+        let id = Demo.uuid(105)
+        for disabled in ["1", "0"] {
+            let row = ["uuid": id, "disabled": disabled, "interface": "wan", "destination.port": "8222",
+                       "target": "(self)", "local-port": "22"]
+            let fake = ResourceDouble(kind: .forward, record: row)
+            let client = PolicyClient { try await fake.process($0, $1) }
+            let request = EditRequest(resource: .forward, intent: disabled == "1" ? .enable : .disable,
+                                      row: row, proposed: "Suggested")
+            let change = try await client.prepare(request)
+            XCTAssertEqual(change.title, "WAN 8222 → (self) port 22")
+            _ = try await client.commit(change, timed: false)
+            do {
+                _ = try await client.prepare(request)
+                XCTFail("Allowed a stale proposal")
+            } catch { XCTAssertTrue(error.localizedDescription.contains("already")) }
+            do {
+                _ = try await client.commit(change, timed: false)
+                XCTFail("Repeated a completed change")
+            } catch { XCTAssertTrue(error.localizedDescription.contains("already")) }
+            let calls = await fake.calls
+            let flag = disabled == "1" ? "0" : "1"
+            XCTAssertEqual(calls.filter { !$0.contains("/getRule/") },
+                           ["firewall/d_nat/toggleRule/" + id + "/" + flag, "firewall/d_nat/apply"])
+        }
+    }
+
+    func testPortForwardSaveFailureReadsBackWithoutRetry() async throws {
+        let row = ["uuid": Demo.uuid(105), "disabled": "0"]
+        let fake = ResourceDouble(kind: .forward, record: row, loseResponse: true)
+        let client = PolicyClient { try await fake.process($0, $1) }
+        let change = try await client.prepare(EditRequest(resource: .forward, intent: .disable, row: row))
+        do {
+            _ = try await client.commit(change, timed: false)
+            XCTFail("Accepted an unconfirmed save")
+        } catch let failure as CommitFailure {
+            XCTAssertEqual(failure.stage, "Save")
+            XCTAssertTrue(failure.message.contains("500"))
+            XCTAssertTrue(failure.message.contains("now disabled"))
+        }
+        let calls = await fake.calls
+        XCTAssertEqual(calls.filter { !$0.contains("/getRule/") },
+                       ["firewall/d_nat/toggleRule/" + Demo.uuid(105) + "/1"])
     }
 
     func testValidationForRuleFamiliesAndAliases() async throws {
@@ -526,14 +606,22 @@ private actor ResourceDouble {
     let kind: Resource
     var record: Row
     var calls: [String] = []
-    init(kind: Resource, record: Row) {
+    let loseResponse: Bool
+    init(kind: Resource, record: Row, loseResponse: Bool = false) {
+        self.loseResponse = loseResponse
         self.kind = kind
         self.record = record
     }
+    func dropSource() { record["source.network"] = "" }
     func process(_ path: String, _ data: Data?) throws -> Data {
         calls.append(path)
         if let data {
             if path == kind.applyPath { return Data(#"{"status":"ok"}"#.utf8) }
+            if path.contains("/toggleRule/") {
+                record[kind.enabledKey] = path.hasSuffix("/1") ? "1" : "0"
+                if loseResponse { throw Problem("HTTP 500") }
+                return try JSONSerialization.data(withJSONObject: ["result": record.isEnabled ? "Enabled" : "Disabled"])
+            }
             let patch = try XCTUnwrap(try API.object(data)[kind.container] as? Row)
             record.merge(patch) { _, new in new }
             return Data(#"{"result":"saved"}"#.utf8)

@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- mSense checks saved port forward addresses, ports and other restrictions before applying. If they differ, inspect pending settings in the console before reloading the filter.
 - After a failed save, mSense can check the saved record without resending the change. **Unconfirmed** means the firewall may have received it. Check the current state before trying again.
 
 ## 1.2.0 - 28 December 2026
