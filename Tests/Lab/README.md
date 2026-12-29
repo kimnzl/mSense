@@ -111,6 +111,34 @@ The WAN client provides DHCP at 10.0.2.2 and hosts a simulated remote destinatio
 
 To investigate HTTP 500, compare the same harmless rule rename with and without `System: Deny config write` on a dedicated test user. Record the version, the failing step from Change History and the firewall log. Check pending changes before a retry.
 
+## Authenticated tests
+
+Run only against disposable lab configurations. The tests use the app’s API client and restrict connections to the loopback ports above. Each guest needs its own test key, firmware match and certificate pin.
+
+1. In the guest web interface, follow the [API account setup](../../README.md#connect-your-firewall). Grant the test account the privileges for the selected cases, including firmware information. Use a write-capable lab account for mutations.
+2. From the mSense repository root, run `mkdir -p -m 700 Tests/Lab/.secrets`. Create `Tests/Lab/.secrets/26.7.json` in a local editor using the template below. Set its permissions with `chmod 600 Tests/Lab/.secrets/26.7.json`. Substitute the DVD version for other guests.
+3. Copy the key and secret from the guest’s downloaded key file. Set `pin` to the verified SHA-256 fingerprint of that guest’s HTTPS certificate, formatted as 32 uppercase hexadecimal byte pairs separated by colons. Keep these values out of shell history, logs and commits.
+
+```json
+{"key":"LAB_API_KEY","secret":"LAB_API_SECRET","pin":"UPPERCASE_COLON_SEPARATED_SHA256_FINGERPRINT"}
+```
+
+### Inspect editor forms
+
+The Python 3 scripts use only the standard library. From the repository root, download default editor forms from a running lab guest using the credentials above. The downloader checks the certificate pin before sending credentials and accepts only the six read-only form names shown by `--help`.
+
+```sh
+Tests/Lab/scripts/api.py 26.1.6 rule forward
+Tests/Lab/scripts/api.py 26.7 rule forward
+Tests/Lab/scripts/fields.py 26.1.6 26.7 --form forward
+```
+
+Raw JSON stays in the ignored `Tests/Lab/lab/<version>/` directory. A successful download replaces the matching snapshot. The comparison runs offline and prints tab-separated defaults and selected options. Omit `--form` to compare all available forms. A missing snapshot is shown as `(no form)`, while `(absent)` means an individual field is missing from a saved form.
+
+### Why 26.7 has no timed rollback
+
+OPNsense [removed savepoints and rollback actions in #10411](https://github.com/opnsense/core/pull/10411), including the scripts that scheduled and cancelled the firewall-side timer. [#10440 restored Apply](https://github.com/opnsense/core/pull/10440) without a rollback revision. **Keep changes** previously called `cancelRollback` to cancel a pending restore. Granting additional API privileges cannot bring these actions back.
+
 ## Finish a run
 
 After an interrupted run, inspect pending settings and leftover test records before reusing the guest. Revoke temporary API keys in the guest and delete the corresponding local credential files. Run the smoke test again with the factory policy restored. From `Tests/Lab/`, shut down the guest before taking an optional disk snapshot.
@@ -122,3 +150,46 @@ After an interrupted run, inspect pending settings and leftover test records bef
 ```
 
 Snapshots capture the installed disk only. Live DVD settings disappear at shutdown, and the certificate and API credentials can change on the next boot.
+
+## Check the OPNsense API source
+
+The upstream OPNsense API source is in [https://github.com/opnsense/core.git](https://github.com/opnsense/core.git). Use the release tag matching the DVD when investigating a difference. The source checks run without Docker or API credentials.
+
+From the mSense repository root, clone the repository once if the sibling checkout does not already exist. For an existing checkout, skip the clone and fetch tags if any are missing.
+
+```sh
+git clone https://github.com/opnsense/core.git ../opnsense-core
+git -C ../opnsense-core fetch --tags
+python3 Tests/Lab/check-tags.py
+```
+
+For another checkout location, run `python3 Tests/Lab/check-tags.py /path/to/opnsense-core`. The script reads the tags in [versions](versions) without switching branches. Expect one match per release. It checks rollback actions, D-NAT fields and toggle semantics, individual DNS blocklist support and the read-only privilege. Confirm runtime behavior separately with the guest tests.
+
+For example, compare the filter controller across releases and inspect how the 26.7 model stores port-forward fields.
+
+```sh
+git -C ../opnsense-core diff 26.1.6 26.7 -- src/opnsense/mvc/app/controllers/OPNsense/Firewall/Api/FilterBaseController.php
+git -C ../opnsense-core show 26.7:src/opnsense/mvc/app/models/OPNsense/Firewall/DNat.xml
+```
+
+## Results from the December 2026 lab
+
+All four guests ran with 2 GiB each. The 25.1, 25.7 and 26.1.6 guests used live DVDs. The last reported firmware 26.1.6_2. The 26.7 guest used the 8 GiB UFS install.
+
+| Check | 25.1 | 25.7 | 26.1.6 | 26.7 |
+| --- | --- | --- | --- | --- |
+| Authenticated section reads and available edit forms | Passed | Passed | Passed | Passed |
+| Block, rename, disable, re-enable, delete with LAN probes | Passed | Passed | Passed | Passed with floating rule |
+| Alias and DNS host override writes and readback | Passed | Passed | Passed | Passed |
+| Keep preserved the rule beyond the deadline | Passed | Passed | Passed | API removed |
+| Timed rollback restored LAN traffic | Passed | Passed | Passed | API removed |
+| Restricted WAN forward with traffic probes | API absent | API absent | Passed | Passed |
+| Individual DNS blocklist writes | API absent | API absent | Passed | Passed |
+| Outbound mapping writes and readback | Passed | Passed | Passed | Passed |
+| Disabled WireGuard tunnel and peer changes | Passed | Passed | Passed | Passed |
+
+Some alias and Unbound reloads exceeded the original ten-second request timeout. The affected writes passed with a longer wait. One 25.1 firmware read timed out with the guests running in parallel and passed in isolation.
+
+The 25.x guests returned 404 for D-NAT and an empty HTTP 200 for individual blocklists. On 26.x the WAN client reached the HTTP server after creating and re-enabling the forward. Connections timed out before creation, after disabling, and after deletion. On 26.7 an inbound LAN block tied with the default quick pass at sequence 1 and traffic still passed. A floating block restricted to the test client, server and TCP port stopped it without modifying either default LAN rule.
+
+The tests cover configuration and selected HTTP flows. They do not establish a VPN handshake, resolve DNS from a client, download public blocklists, prove translation by a custom outbound mapping, upgrade firmware, or migrate a production configuration.
